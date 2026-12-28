@@ -1,0 +1,12 @@
+Bin/
+Obj/
+.vs/
+.vscode/
+*.user
+*.suo
+
+# Docs 폴더는 깃에 올리지 않음
+Docs/
+
+# 내부 작업 규칙은 공개하지 않음
+AGENTS.md
