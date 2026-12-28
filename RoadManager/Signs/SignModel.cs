@@ -1,0 +1,559 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using CSModernUX;
+using UnityEngine;
+
+namespace RoadManager.Signs
+{
+    /// <summary>
+    /// 안내판 하나의 모양: 블렌더에서 뽑은 부품(Models/sign.bin, _design/Road-Sign/model/export.py)을 길 폭에 맞춰 늘려 잇고, 판 앞면은 글을 그린 그림을 붙임.
+    /// 모양 좌표: 원점 = 기둥 발(문형은 길 가운데), 앞(−Z) = 다가오는 차, 오른쪽(+X) = 차가 가는 쪽의 오른쪽. 메인 스레드 전용.
+    /// </summary>
+    internal sealed partial class SignModel
+    {
+        struct Part { public Vector3[] V, N; public Vector2[] U; public int[] T; }
+
+        internal struct Panel { public Plate Plate; public float Width, X, Y, Z; public Texture2D Face; public Material Look; public Mesh Mesh; public Dictionary<int, float[]> Spots; }
+
+        public Mesh Near, Far;
+        public Panel[] Panels;
+        /// <summary>모양을 정한 값(길 폭 · 차로). 자리만 바뀌면 다시 만들지 않음.</summary>
+        float[] shape;
+
+        static Dictionary<string, Part> parts;
+        static Material frame;
+        static Texture2D skin, flatXys, flatAci;
+        static Ttf kr, jp, latin;
+
+        // ---------------- 자료
+
+        static string Folder(string sub) => Path.Combine(CSModernModBase.Folder() ?? throw new IOException("모드 폴더를 찾지 못함"), sub);
+
+        static bool Load()
+        {
+            if (frame != null) return true;
+            Material look = null;
+            for (uint i = 0, n = (uint)PrefabCollection<PropInfo>.LoadedCount(); i < n && look == null; i++)
+            {
+                var p = PrefabCollection<PropInfo>.GetLoaded(i);
+                if (p?.m_material != null && p.m_material.shader.name == "Custom/Props/Prop/Default") look = p.m_material;
+            }
+            if (look == null) throw new InvalidOperationException("빌려 쓸 게임 소품 재질이 없음");
+            parts = Read(File.ReadAllBytes(Path.Combine(Folder("Models"), "sign.bin")));
+            skin = new Texture2D(2, 2, TextureFormat.RGB24, true) { name = "안내판 금속" };
+            if (!skin.LoadImage(File.ReadAllBytes(Path.Combine(Folder("Models"), "sign.png")))) throw new IOException("sign.png");
+            // 평평한 면 · 반사 거의 없음 / 불투명 · 색 바꿈 없음 · 스스로 빛나지 않음(대중교통 신호기와 같은 값)
+            flatXys = Flat(0.5f, 0.5f, 0.95f);
+            flatAci = Flat(0f, 1f, 0f);
+            frame = Look(look, skin);
+            return true;
+        }
+
+        static Texture2D Flat(float r, float g, float b)
+        {
+            var t = new Texture2D(4, 4, TextureFormat.RGB24, false, true) { name = "안내판 바탕" };
+            Color c = default;
+            c.r = r;
+            c.g = g;
+            c.b = b;
+            c.a = 1f;
+            var all = new Color[16];
+            for (int i = 0; i < 16; i++) all[i] = c;
+            t.SetPixels(all);
+            t.Apply(false, true);
+            return t;
+        }
+
+        static Material Look(Material source, Texture tex)
+        {
+            var m = new Material(source) { name = "안내판", mainTexture = tex, color = Color.white };
+            m.SetTexture("_XYSMap", flatXys);
+            m.SetTexture("_ACIMap", flatAci);
+            return m;
+        }
+
+        internal static Dictionary<string, int> PartSizes(byte[] data)
+        {
+            var d = new Dictionary<string, int>();
+            foreach (var p in Read(data)) d[p.Key] = p.Value.T.Length / 3;
+            return d;
+        }
+
+        static Dictionary<string, Part> Read(byte[] data)
+        {
+            var d = new Dictionary<string, Part>();
+            var r = new BinaryReader(new MemoryStream(data));
+            for (int i = 0, n = r.ReadInt32(); i < n; i++)
+            {
+                string name = Encoding.ASCII.GetString(r.ReadBytes(r.ReadByte()));
+                int nv = r.ReadInt32(), nt = r.ReadInt32();
+                var p = new Part { V = new Vector3[nv], N = new Vector3[nv], U = new Vector2[nv], T = new int[nt] };
+                for (int k = 0; k < nv; k++)
+                {
+                    p.V[k] = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                    p.N[k] = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                    p.U[k] = new Vector2(r.ReadSingle(), r.ReadSingle());
+                }
+                for (int k = 0; k < nt; k++) p.T[k] = r.ReadInt32();
+                d[name] = p;
+            }
+            if (r.BaseStream.Position != data.Length) throw new IOException("안내판 부품 길이가 안 맞음");
+            return d;
+        }
+
+        static void Fonts()
+        {
+            if (kr != null) return;
+            kr = new Ttf(File.ReadAllBytes(Path.Combine(Folder("Fonts"), "NotoSansKR.ttf")));
+            jp = new Ttf(File.ReadAllBytes(Path.Combine(Folder("Fonts"), "NotoSansJP.ttf")));
+            latin = new Ttf(File.ReadAllBytes(Path.Combine(Folder("Fonts"), "BarlowSemiCondensed.ttf")));
+        }
+
+        /// <summary>글꼴(12MB)은 판을 그리는 동안만 들고 있음.</summary>
+        public static void DropFonts() => kr = jp = latin = null;
+
+        public static void Release()
+        {
+            DropFonts();
+            parts = null;
+            foreach (var o in new UnityEngine.Object[] { frame, skin, flatXys, flatAci })
+                if (o != null) UnityEngine.Object.Destroy(o);
+            frame = null;
+            skin = flatXys = flatAci = null;
+        }
+
+        // ---------------- 앞면
+
+        public static Painter Paint(Plate p, bool korean, int width)
+        {
+            Fonts();
+            var a = new Painter(p.W, p.H, width, korean ? new[] { kr, jp } : new[] { jp, kr }, korean ? new[] { latin, kr, jp } : new[] { latin, jp, kr }, p.Ground);
+            p.Draw(a);
+            return a;
+        }
+
+        public static Texture2D Picture(Painter a, bool keep)
+        {
+            var t = new Texture2D(a.W, a.H, TextureFormat.RGB24, !keep) { name = "안내판 앞면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
+            Fill(t, a, keep);
+            return t;
+        }
+
+        public static void Fill(Texture2D t, Painter a, bool keep)
+        {
+            var c = new Color32[a.Pixels.Length];
+            for (int y = 0; y < a.H; y++)
+                for (int x = 0, to = (a.H - 1 - y) * a.W, from = y * a.W; x < a.W; x++)
+                {
+                    uint v = a.Pixels[from + x];
+                    c[to + x].r = (byte)(v >> 16);
+                    c[to + x].g = (byte)(v >> 8);
+                    c[to + x].b = (byte)v;
+                    c[to + x].a = 255;
+                }
+            t.SetPixels32(c);
+            t.Apply(!keep, false);
+            if (keep) return;
+            t.Compress(true);
+            t.Apply(false, true);
+        }
+
+        // ---------------- 판 놓기
+
+        /// <summary>안내판에 달 판들과 자리. 판 폭은 표준 폭과 차로 묶음 폭의 92% 가운데 작은 쪽.</summary>
+        internal static Panel[] Arrange(Sign s)
+        {
+            const float Low = 5.2f;
+            var f = s.Text;
+            if (!Faces.Gantry(s.Kind))
+            {
+                var p = s.Kind == Kind.KrGuide ? Faces.KrGuide(f, s.Blue, s.DistanceText) : Faces.JpGuide(f);
+                return new[] { new Panel { Plate = p, Width = Mathf.Min(p.Meters, s.Room), X = s.Left ? s.Reach : -s.Reach, Y = 5f, Z = -0.30f } };
+            }
+            var list = new List<Panel>();
+            float w = s.LaneR - s.LaneL, lane = w / Mathf.Max(1, s.Lanes);
+            Panel Hang(Plate p, float from, float to, float max = float.MaxValue)
+            {
+                float room = (to - from) * 0.92f, wide = Mathf.Min(p.Meters, Mathf.Min(room, max));
+                return new Panel { Plate = p, Width = wide, X = (from + to) * 0.5f, Y = Low, Z = -0.33f };
+            }
+            bool kor = s.Kind == Kind.KrGantry;
+            bool exit = kor ? f[9].Length > 0 : f[3].Length > 0 || f[5].Length > 0 || f[1].Length > 0;
+            bool through = kor ? f[3].Length > 0 : f[8].Length > 0 || f[10].Length > 0;
+            // 갈라지는 쪽 = 바깥 차로 하나(차가 가는 쪽에서 기둥이 서는 쪽). 일본은 판이 넓어 묶음을 반으로
+            int outer = !exit ? 0 : !through ? s.Lanes : kor ? 1 : Mathf.Max(1, s.Lanes / 2);
+            if (exit && through && s.Lanes == 1) outer = 0;
+            float cut = s.Left ? s.LaneL + outer * lane : s.LaneR - outer * lane;
+            if (outer > 0 || exit && !through)
+            {
+                float from = s.Left ? s.LaneL : cut, to = s.Left ? cut : s.LaneR;
+                if (kor && to - from < 4.6f) { if (s.Left) from -= 1f; else to += 1f; } // 갓길 위까지
+                var p = Hang(kor ? Faces.KrExit(f) : Faces.JpGore(f, !s.Left), from, to);
+                list.Add(p);
+                if (kor && (f[5].Length > 0 || f[6].Length > 0))
+                {
+                    var t = Faces.KrTag(f);
+                    float tw = p.Width * t.W / 300f;
+                    list.Add(new Panel { Plate = t, Width = tw, X = p.X + (p.Width - tw) * 0.5f, Y = p.Y + p.Plate.Tall(p.Width) + 0.07f, Z = p.Z });
+                }
+            }
+            if (through || !exit)
+            {
+                float from = s.Left ? cut : s.LaneL, to = s.Left ? s.LaneR : cut;
+                if (outer == 0) { from = s.LaneL; to = s.LaneR; }
+                int n = Mathf.Clamp(s.Lanes - outer, 1, 6);
+                list.Add(Hang(kor ? Faces.KrLane(f, n) : Faces.JpThrough(f), from, to, kor ? n * 3.6f : float.MaxValue));
+            }
+            if (!kor && (f[12].Length > 0 || f[13].Length > 0))
+            {
+                // 두 판 사이가 비면 그 사이, 좁으면 판 위
+                var t = Faces.JpTag(f);
+                float tall = 0f, mid = 0f, gap = 0f;
+                foreach (var p in list) { tall = Mathf.Max(tall, p.Plate.Tall(p.Width)); mid += p.X / list.Count; }
+                if (list.Count == 2)
+                {
+                    Panel a = list[0].X < list[1].X ? list[0] : list[1], b = list[0].X < list[1].X ? list[1] : list[0];
+                    float l = a.X + a.Width * 0.5f, r = b.X - b.Width * 0.5f;
+                    gap = r - l;
+                    mid = (l + r) * 0.5f;
+                }
+                list.Add(new Panel { Plate = t, Width = t.Meters, X = mid, Y = gap > t.Meters + 0.5f ? Low + tall * 0.75f - 0.33f : Low + tall + 0.10f, Z = -0.33f });
+            }
+            return list.ToArray();
+        }
+
+        // ---------------- 뼈대
+
+        sealed class Shape
+        {
+            public readonly List<Vector3> V = new(), N = new();
+            public readonly List<Vector2> U = new();
+            public readonly List<int> T = new();
+            public bool Rough;
+
+            /// <summary>부품을 배율 → 회전 → 자리 차례로 놓음. stretch = 팔(x 1 뒤)만, rise = 기둥(높이 1 부근)만 늘림.</summary>
+            public void Add(string name, Vector3 at, Quaternion turn, Vector3 scale, float stretch = 0f, float rise = 0f)
+            {
+                var p = parts[Rough ? name + "_far" : name];
+                int b = V.Count;
+                bool flip = scale.x * scale.y * scale.z < 0f;
+                var inv = new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z);
+                for (int i = 0; i < p.V.Length; i++)
+                {
+                    var v = p.V[i];
+                    if (v.x > 1f) v.x += stretch;
+                    if (rise != 0f && v.y > 0.99f) v.y += rise;
+                    V.Add(at + turn * Vector3.Scale(v, scale));
+                    N.Add((turn * Vector3.Scale(p.N[i], inv)).normalized);
+                    U.Add(p.U[i]);
+                }
+                for (int i = 0; i < p.T.Length; i += 3)
+                {
+                    T.Add(b + p.T[i]);
+                    T.Add(b + p.T[flip ? i + 2 : i + 1]);
+                    T.Add(b + p.T[flip ? i + 1 : i + 2]);
+                }
+            }
+
+            /// <summary>길이 1 짜리 막대를 두 점 사이에. a · b = 그 밖의 두 축 배율.</summary>
+            public void Bar(string name, Vector3 from, Vector3 to, float a, float b = 0f)
+            {
+                var d = to - from;
+                float len = d.magnitude;
+                if (len < 1e-3f) return;
+                d /= len;
+                // 오른쪽(+X) → d 로 돌리는 회전. 게임 함수를 안 써 게임 밖 검사에서도 같음
+                var q = d.x < -0.9999f ? new Quaternion(0f, 0f, 1f, 0f) : new Quaternion(0f, -d.z, d.y, 1f + d.x);
+                float k = 1f / Mathf.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+                Add(name, from, new Quaternion(q.x * k, q.y * k, q.z * k, q.w * k), new Vector3(len, a, b > 0f ? b : a));
+            }
+
+            public Mesh Mesh()
+            {
+                var m = new Mesh { name = "안내판" };
+                m.SetVertices(V);
+                m.SetNormals(N);
+                m.SetUVs(0, U);
+                m.SetTriangles(T, 0);
+                m.RecalculateTangents();
+                m.RecalculateBounds();
+                return m;
+            }
+        }
+
+        static readonly Quaternion Still = Quaternion.identity;
+
+        static Vector3 P(float x, float y, float z = 0f) => new(x, y, z);
+
+        static void Over(Shape s, Sign sign, Panel p)
+        {
+            const float Arm = 0.085f, Axis = -0.02f;
+            float tall = p.Plate.Tall(p.Width), top = p.Y + tall + 0.30f, dir = sign.Left ? 1f : -1f;
+            s.Add("foot", Vector3.zero, Still, Vector3.one);
+            s.Add("pole", Vector3.zero, Still, Vector3.one, 0f, top - 1f);
+            if (!s.Rough) s.Add("door", Vector3.zero, Still, Vector3.one);
+            foreach (float k in new[] { 0.22f, 0.78f })
+            {
+                float y = p.Y + tall * k;
+                // 팔은 판 바깥 끝을 조금 지나서 끝남
+                s.Add("arm", P(0f, y, Axis), Still, P(dir, 1f, 1f), sign.Reach + p.Width * 0.5f + 0.28f - 2f);
+                foreach (float x in Columns(p)) Hang(s, P(p.X + x, y, Axis), Arm, -0.221f);
+            }
+            Back(s, p, p.Y + 0.06f, p.Y + tall - 0.06f, -0.247f);
+        }
+
+        /// <summary>관(가운데 at · 반지름 r)에서 판 뒤 형강 뒷면(z = to)까지: 고리 + 토막 + 볼트판.</summary>
+        static void Hang(Shape s, Vector3 at, float r, float to)
+        {
+            s.Add("joint", at, Still, P(0.07f, r + 0.009f, r + 0.009f));
+            float from = at.z - r * 0.7f;
+            s.Add("block", P(at.x, at.y, from), Still, P(1f, 1f, from - to));
+            s.Add("clip", P(at.x, at.y, to - 0.004f), Still, Vector3.one);
+        }
+
+        /// <summary>판 뒤 세로 형강의 자리(판 가운데 기준).</summary>
+        static float[] Columns(Panel p)
+        {
+            int n = p.Width > 9f ? 5 : p.Width > 3f ? 3 : 2;
+            var x = new float[n];
+            for (int i = 0; i < n; i++) x[i] = p.Width * (-0.34f + 0.68f * i / (n - 1));
+            return x;
+        }
+
+        /// <summary>판 뒤 세로 형강 · 가로 형강 · 테두리 볼트.</summary>
+        static void Back(Shape s, Panel p, float from, float to, float z)
+        {
+            float tall = p.Plate.Tall(p.Width), half = p.Width * 0.5f;
+            foreach (float x in Columns(p)) s.Add("channel", P(p.X + x, from, z), Still, P(1f, to - from, 1f));
+            int n = tall > 1f ? Mathf.Clamp(Mathf.RoundToInt(tall / 0.45f) + 1, 3, 7) : 2;
+            for (int i = 0; i < n; i++) s.Add("rail", P(p.X, p.Y + 0.07f + (tall - 0.14f) * i / (n - 1), p.Z + 0.049f), Still, P(p.Width - 0.10f, 1f, 1f));
+            if (s.Rough) return;
+            for (int i = 0, m = Mathf.Max(2, Mathf.RoundToInt(tall / 0.4f)); i < m; i++)
+                foreach (float d in new[] { -1f, 1f })
+                    s.Add("bolt", P(p.X + d * half, p.Y + tall * (i + 0.5f) / m, p.Z + 0.015f), Still, P(d, 1f, 1f));
+        }
+
+        /// <summary>
+        /// 문형: 앞뒤 두 겹의 상자형 보(위아래 관 넷 · 세로대 · 빗대 · 마디 이음판)와 양쪽 두 기둥씩, 보 안의 점검 통로 · 난간 · 사다리.
+        /// </summary>
+        static void Gantry(Shape s, Sign sign, Panel[] panels)
+        {
+            const float Deep = 0.95f;
+            float tall = 1.6f, low = panels.Length > 0 ? panels[0].Y : 5.2f, len = sign.PostR - sign.PostL;
+            foreach (var p in panels)
+                if (p.Plate.H / p.Plate.W > 0.4f && p.Y <= low + 0.01f) tall = Mathf.Max(tall, p.Plate.Tall(p.Width));
+            float mid = low + tall * 0.5f, half = Mathf.Max(0.5f, tall * 0.27f), ya = mid - half, yb = mid + half;
+            float r = 0.105f + 0.0026f * len, rb = 0.048f + 0.0019f * len, rw = 0.024f + 0.0006f * len; // 길수록 굵게
+            float[] deep = { 0f, Deep };
+            bool full = !s.Rough;
+            for (int k = 0; k < 2; k++)
+            {
+                float x = k == 0 ? sign.PostL : sign.PostR, foot = k == 0 ? sign.FootL : sign.FootR, w = r / 0.15f;
+                foreach (float z in deep)
+                {
+                    s.Add("foot", P(x, foot, z), Still, P(Mathf.Min(1.09f, w), 1f, Mathf.Min(1.09f, w)));
+                    s.Add("pole", P(x, foot, z), Still, P(w, 1f, w), 0f, yb + 0.30f - foot - 1f);
+                    foreach (float y in new[] { ya, yb }) s.Bar("joint", P(x, y, z), P(x, y + 0.30f, z), r + 0.006f);
+                    // 기둥과 보를 잇는 빗버팀
+                    float inward = k == 0 ? 1f : -1f;
+                    s.Bar("rod", P(x, ya - 0.75f, z), P(x + inward * 0.75f, ya, z), rw * 1.3f);
+                }
+                // 두 기둥 사이: 가로대와 엇갈린 빗대
+                float bottom = foot + 0.7f;
+                int steps = Mathf.Max(2, Mathf.RoundToInt((yb - bottom) / 1.25f));
+                for (int i = 0; i <= steps; i++)
+                {
+                    float y = Mathf.Lerp(bottom, yb, i / (float)steps), next = Mathf.Lerp(bottom, yb, (i + 1f) / steps);
+                    s.Bar("rod", P(x, y), P(x, y, Deep), rw * 1.35f);
+                    if (i == steps) break;
+                    s.Bar("rod", P(x, y, i % 2 == 0 ? 0f : Deep), P(x, next, i % 2 == 0 ? Deep : 0f), rw);
+                }
+                if (k == 0 && full) s.Add("door", P(x, foot), Still, P(1f, 1f, w));
+            }
+            // 보 넷 · 이음판
+            foreach (float y in new[] { ya, yb })
+                foreach (float z in deep)
+                {
+                    s.Bar("bar", P(sign.PostL, y, z), P(sign.PostR, y, z), rb);
+                    for (int i = 1, n = Mathf.Max(2, Mathf.RoundToInt(len / 7f)); i < n; i++) s.Add("flange", P(Mathf.Lerp(sign.PostL, sign.PostR, (i + 0.13f) / n), y, z), Still, P(1f, rb / 0.10f, rb / 0.10f));
+                }
+            // 마디: 세로대 · 빗대 · 위아래 가로대 · 이음판
+            float x0 = sign.PostL + r, x1 = sign.PostR - r;
+            int bays = Mathf.Max(4, Mathf.RoundToInt((x1 - x0) / (half * 2f) / 2f) * 2);
+            for (int i = 0; i <= bays; i++)
+            {
+                float x = Mathf.Lerp(x0, x1, i / (float)bays), next = Mathf.Lerp(x0, x1, (i + 1f) / bays);
+                bool even = i % 2 == 0;
+                foreach (float z in deep)
+                {
+                    if (i > 0 && i < bays) s.Bar("rod", P(x, ya, z), P(x, yb, z), rw * 0.85f);
+                    if (i < bays) s.Bar("rod", P(x, even ? ya : yb, z), P(next, even ? yb : ya, z), rw);
+                    if (!full || i == 0 || i == bays) continue;
+                    s.Add("gusset", P(x, ya + rb * 0.8f, z), Still, Vector3.one);
+                    s.Add("gusset", P(x, yb - rb * 0.8f, z), Still, P(1f, -1f, 1f));
+                }
+                s.Bar("rod", P(x, ya), P(x, ya, Deep), rw);
+                s.Bar("rod", P(x, yb), P(x, yb, Deep), rw);
+                if (i < bays) s.Bar("rod", P(x, yb, even ? 0f : Deep), P(next, yb, even ? Deep : 0f), rw * 0.85f);
+            }
+            // 점검 통로: 아래 보 위의 발판과 뒤쪽 난간
+            float floor = ya + rb + 0.02f, near = rb + 0.10f, far = Deep - rb - 0.05f;
+            foreach (float z in new[] { near, far }) s.Add("deck", P(x0, floor, z), Still, P(x1 - x0, 0.06f, 0.02f));
+            if (full)
+                for (int i = 0, n = Mathf.CeilToInt((x1 - x0) / 0.09f); i <= n; i++) s.Add("slat", P(Mathf.Lerp(x0 + 0.02f, x1 - 0.02f, i / (float)n), floor, (near + far) * 0.5f), Still, P(1f, 1f, far - near));
+            else s.Add("deck", P(x0, floor, (near + far) * 0.5f), Still, P(x1 - x0, 0.02f, far - near));
+            foreach (float y in new[] { 0.42f, 0.78f, 1.10f }) s.Bar("rod", P(x0, floor + y, Deep + rb + 0.02f), P(x1, floor + y, Deep + rb + 0.02f), 0.019f);
+            for (int i = 0, n = Mathf.CeilToInt((x1 - x0) / 1.6f); i <= n; i++)
+            {
+                float x = Mathf.Lerp(x0 + 0.03f, x1 - 0.03f, i / (float)n);
+                s.Bar("rod", P(x, ya, Deep + rb + 0.02f), P(x, floor + 1.12f, Deep + rb + 0.02f), 0.022f);
+            }
+            // 사다리: 오른쪽 기둥 바깥, 사람 키 위에서 시작
+            if (full)
+            {
+                float x = sign.PostR + r + 0.16f, from = sign.FootR + 2.4f, c = Deep * 0.5f;
+                foreach (float z in new[] { c - 0.21f, c + 0.21f }) s.Bar("rod", P(x, from, z), P(x, floor + 1.1f, z), 0.021f);
+                for (float y = from + 0.15f; y < floor + 1.0f; y += 0.30f) s.Bar("rod", P(x, y, c - 0.21f), P(x, y, c + 0.21f), 0.012f);
+                for (int i = 0; i < 3; i++)
+                {
+                    float y = Mathf.Lerp(from + 0.3f, ya - 0.2f, i * 0.5f);
+                    s.Bar("rod", P(sign.PostR, y, 0f), P(x, y, c - 0.21f), 0.018f);
+                    s.Bar("rod", P(sign.PostR, y, Deep), P(x, y, c + 0.21f), 0.018f);
+                }
+            }
+            foreach (var p in panels)
+            {
+                float h = p.Plate.Tall(p.Width);
+                bool big = h > 1f;
+                float from = Mathf.Min(p.Y + 0.05f, big ? ya - 0.12f : yb - 0.12f), to = Mathf.Max(p.Y + h - 0.05f, yb + 0.12f);
+                Back(s, p, from, to, -0.277f);
+                foreach (float x in Columns(p))
+                    foreach (float y in big ? new[] { ya, yb } : new[] { yb })
+                        Hang(s, P(p.X + x, y), rb, -0.251f);
+            }
+        }
+
+        /// <summary>앞면(그림) 또는 접은 테와 뒷면. 모서리는 도안과 같은 둥글기.</summary>
+        static void Sheet(Panel p, bool front, List<Vector3> v, List<Vector3> n, List<Vector2> u, List<int> t)
+        {
+            float w = p.Width, h = p.Plate.Tall(w), k = w / p.Plate.W, r = (p.Plate.Ground == 0x0A47A3 ? 4f : 9f) * k, depth = 0.03f;
+            var rim = new List<Vector2>();
+            for (int q = 0; q < 4; q++)
+                for (int i = 0; i <= 3; i++)
+                {
+                    float a = Mathf.PI * (1f + q * 0.5f + i / 6f);
+                    rim.Add(new Vector2((q is 0 or 3 ? r - w * 0.5f : w * 0.5f - r) + r * Mathf.Cos(a), (q < 2 ? r : h - r) + r * Mathf.Sin(a)));
+                }
+            int c = rim.Count;
+            // 재질 그림: 가로 여덟 칸 = 재질(셋째 = 알루미늄), 세로 = 음영(위가 밝음)
+            var alu = new Vector2(2.5f / 8f, 0.93f);
+            void Fan(float z, Vector3 normal, bool turn)
+            {
+                int b = v.Count;
+                foreach (var q in rim)
+                {
+                    v.Add(P(p.X + q.x, p.Y + q.y, z));
+                    n.Add(normal);
+                    u.Add(front ? new Vector2(q.x / w + 0.5f, q.y / h) : alu);
+                }
+                for (int i = 1; i + 1 < c; i++)
+                {
+                    t.Add(b);
+                    t.Add(b + (turn ? i : i + 1));
+                    t.Add(b + (turn ? i + 1 : i));
+                }
+            }
+            if (front) { Fan(p.Z, Vector3.back, false); return; }
+            Fan(p.Z + depth, Vector3.forward, true);
+            for (int i = 0; i < c; i++)
+            {
+                Vector2 a = rim[i], b = rim[(i + 1) % c], d = (b - a).normalized;
+                var side = new Vector3(d.y, -d.x, 0f);
+                int at = v.Count;
+                foreach (var q in new[] { P(p.X + a.x, p.Y + a.y, p.Z), P(p.X + b.x, p.Y + b.y, p.Z), P(p.X + b.x, p.Y + b.y, p.Z + depth), P(p.X + a.x, p.Y + a.y, p.Z + depth) })
+                {
+                    v.Add(q);
+                    n.Add(side);
+                    u.Add(alu);
+                }
+                t.AddRange(new[] { at, at + 1, at + 2, at, at + 2, at + 3 });
+            }
+        }
+
+        // ---------------- 만들고 그리기
+
+        static Shape Frame(Sign s, Panel[] panels, bool rough)
+        {
+            var shape = new Shape { Rough = rough };
+            if (Faces.Gantry(s.Kind)) Gantry(shape, s, panels);
+            else Over(shape, s, panels[0]);
+            foreach (var p in panels) Sheet(p, false, shape.V, shape.N, shape.U, shape.T);
+            return shape;
+        }
+
+        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, s.Reach, s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f };
+
+        public bool Fits(Sign s)
+        {
+            return Same(0, s.Left ? 1f : 0f) && Same(1, s.Reach) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f);
+        }
+
+        bool Same(int i, float v, float slack = 0.01f) => Mathf.Abs(shape[i] - v) <= slack;
+
+        public static SignModel Build(Sign s)
+        {
+            Load();
+            var m = new SignModel { Panels = Arrange(s), shape = Shaped(s) };
+            for (int lod = 0; lod < 2; lod++)
+            {
+                var shape = Frame(s, m.Panels, lod == 1);
+                if (lod == 0) m.Near = shape.Mesh();
+                else m.Far = shape.Mesh();
+            }
+            bool korean = Faces.Korean(s.Kind);
+            for (int i = 0; i < m.Panels.Length; i++)
+            {
+                ref var p = ref m.Panels[i];
+                var shape = new Shape();
+                Sheet(p, true, shape.V, shape.N, shape.U, shape.T);
+                p.Mesh = shape.Mesh();
+                // 1m 에 점 200개쯤(가까이서 읽히는 만큼) · 4의 배수라야 압축됨
+                int w = Mathf.Clamp(Mathf.RoundToInt(p.Width * 200f / 64f) * 64, 256, 2048);
+                var a = Squared(p.Plate, korean, w);
+                p.Spots = a.Spots;
+                p.Face = Picture(a, false);
+                p.Look = Look(frame, p.Face);
+            }
+            return m;
+        }
+
+        /// <summary>높이도 4의 배수가 되게 폭을 맞춘 그림.</summary>
+        static Painter Squared(Plate p, bool korean, int width)
+        {
+            for (int w = width; w > width - 200; w -= 4)
+                if (Mathf.RoundToInt(w * p.H / p.W) % 4 == 0) return Paint(p, korean, w);
+            return Paint(p, korean, width);
+        }
+
+        public void Draw(Vector3 at, Quaternion turn, bool near, int layer, MaterialPropertyBlock block)
+        {
+            var m = Matrix4x4.TRS(at, turn, Vector3.one);
+            Graphics.DrawMesh(near ? Near : Far, m, frame, layer, null, 0, block);
+            foreach (var p in Panels) Graphics.DrawMesh(p.Mesh, m, p.Look, layer, null, 0, block);
+        }
+
+        public void Free()
+        {
+            UnityEngine.Object.Destroy(Near);
+            UnityEngine.Object.Destroy(Far);
+            foreach (var p in Panels)
+            {
+                UnityEngine.Object.Destroy(p.Mesh);
+                UnityEngine.Object.Destroy(p.Look);
+                UnityEngine.Object.Destroy(p.Face);
+            }
+        }
+    }
+}

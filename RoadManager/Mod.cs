@@ -22,13 +22,16 @@ namespace RoadManager
 
         public override bool Patched => true;
 
-        public string Description => "도로의 신호등과 보행등을 실물 치수로 새로 만든 일본형 · 한국형 LED 신호등으로 바꿔요.";
+        public string Description => "도로의 신호등과 보행등을 실물 치수로 새로 만든 일본형 · 한국형 LED 신호등으로 바꾸고, 국도와 고속도로 안내판을 직접 세워요.";
 
         public override CSModernRelease[] Releases => Changelog;
 
         static readonly CSModernRelease[] Changelog =
         {
             new(Version, "2026-12-28",
+                "[신규] 국도 안내판(한국 방향 예고 · 일본 방향 안내판): 지명 · 로마자 · 노선 번호를 직접 적어 길 가장자리에 세워요",
+                "[신규] 고속도로 안내판(한국 차로 지정 · 출구점, 일본 갈림목): 문형이 길 폭과 차로 수에 맞게 서요",
+                "[신규] 입력칸을 누르면 판에서 고치는 곳을 짚어 줘요. 교차로까지 거리는 도로를 따라 재요",
                 "[신규] 일본형 LED 신호등: 얇은 가로형 차량등(청 · 황 · 적), 보행등, 누름단추",
                 "[신규] 한국형 LED 신호등: 챙 달린 가로형 4색등(적 · 황 · 좌회전 · 녹), 남은 시간 표시가 붙은 보행등, 누름단추",
                 "[신규] 설정에서 나라를 바꾸면 도시에 바로 보여요"),
@@ -103,6 +106,9 @@ namespace RoadManager
         {
             if (host != null) UnityEngine.Object.Destroy(host);
             host = null;
+            Signs.Editor.Reset();
+            Signs.World.Reset();
+            Signs.SignSave.Clear();
             Signals.Restore();
         }
     }
@@ -110,10 +116,21 @@ namespace RoadManager
     /// <summary>다른 모드가 도로를 다 고친 뒤(첫 프레임)에 바꾸고, 프레임마다 멀리 있는 신호등의 남은 묶음을 그림.</summary>
     sealed class Host : MonoBehaviour
     {
+        public static bool Alive { get; private set; }
+
         bool done;
+
+        void Awake()
+        {
+            Alive = true;
+            useGUILayout = false;
+        }
+
+        void OnDestroy() => Alive = false;
 
         void Update()
         {
+            Signs.Editor.Update();
             if (done) return;
             done = true;
             try
@@ -127,6 +144,14 @@ namespace RoadManager
             }
         }
 
-        void LateUpdate() => Signals.Flush();
+        void LateUpdate()
+        {
+            Signals.Flush();
+            Signs.World.Draw(GetTool(), Signs.Editor.Open);
+        }
+
+        static Signs.SignTool GetTool() => ToolsModifierControl.toolController != null ? ToolsModifierControl.toolController.CurrentTool as Signs.SignTool : null;
+
+        void OnGUI() => Signs.Editor.OnGUI();
     }
 }

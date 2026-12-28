@@ -30,9 +30,10 @@
 
   <!-- 빌드 뒤 게임 로컬 모드 폴더로. 모델은 DLL 에 넣지 않고 파일로 둠(고른 나라 것만 읽어 메모리를 아낌) -->
   <Target Name="DeployToGame" AfterTargets="Build">
-    <ItemGroup><ModelFiles Include="Models\*.*" /></ItemGroup>
+    <ItemGroup><ModelFiles Include="Models\*.*" /><FontFiles Include="Fonts\*.*" /></ItemGroup>
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(ModelFiles)" DestinationFolder="$(ModDir)\Models" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(FontFiles)" DestinationFolder="$(ModDir)\Fonts" SkipUnchangedFiles="true" />
     <Message Importance="high" Text="CS-RoadManager-Mod → $(ModDir)" />
   </Target>
 
