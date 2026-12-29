@@ -35,12 +35,30 @@ namespace RoadManager.Roads
         {
             string n = Name.Trim();
             if (n.Length == 0) return "";
+            // 일본형에는 뒷말이 JCT. · SA 로 붙으므로 한글 뒷말은 뺌
+            if (!korean && Kind != PlaceKind.Ic && n.Length > 3 && (n.EndsWith("분기점") || n.EndsWith("휴게소"))) n = n.Substring(0, n.Length - 3).Trim();
             if (Kind == PlaceKind.Jct) return korean ? n.EndsWith("분기점") ? n : n + "분기점" : n.EndsWith("JCT") || n.EndsWith("JCT.") ? n : n + "JCT.";
             if (Kind is PlaceKind.Sa or PlaceKind.Pa) return korean ? n.EndsWith("휴게소") ? n : n + "휴게소" : n.EndsWith("A") ? n : n + (Kind == PlaceKind.Sa ? "SA" : "PA");
             return n;
         }
 
-        public string Title => Named ? (No.Trim() + " " + Name.Trim()).Trim() : "이름 없음";
+        /// <summary>안내판에 적는 로마자: 비워 두었으면 이름을 읽은 것.</summary>
+        public string Read(bool korean) => Roman.Trim().Length > 0 ? Roman.Trim() : Reading.Roman(Name, korean);
+
+        public string Title => Named ? Tag : "이름 없음";
+
+        string tag, tagNo, tagName;
+        /// <summary>번호와 이름(없으면 빈 글). 지도에 늘 떠 있어 바뀔 때만 다시 합침.</summary>
+        public string Tag
+        {
+            get
+            {
+                if (tag != null && tagNo == No && tagName == Name) return tag;
+                tagNo = No;
+                tagName = Name;
+                return tag = (No.Trim() + " " + Name.Trim()).Trim();
+            }
+        }
 
         public void Write(BinaryWriter w)
         {
@@ -272,7 +290,6 @@ namespace RoadManager.Roads
             var made = new List<Place>();
             of.Clear();
             booths.Clear();
-            var fresh = new List<Place>();
             foreach (var g in groups)
             {
                 var kind = PlaceKind.Toll;
@@ -293,7 +310,7 @@ namespace RoadManager.Roads
                     was = p;
                 }
                 if (was != null) left.Remove(was);
-                else fresh.Add(was = new Place { Id = Next++, Kind = kind });
+                else was = new Place { Id = Next++, Kind = kind };
                 was.Judged = kind;
                 was.Lost = false;
                 was.At = at;
@@ -310,16 +327,32 @@ namespace RoadManager.Roads
                 made.Add(p);
             }
             All = made.ToArray();
-            foreach (var p in fresh) p.Name = Area(p);
+            // 손으로 적지 않은 이름은 구역 이름을 따라감
+            foreach (var p in made)
+            {
+                string name = p.Edited || p.Added ? "" : Area(p);
+                if (name.Length == 0 || name == p.Name) continue;
+                p.Roman = Reading.Follow(p.Name, name, p.Roman, Setting.Current.Korean);
+                p.Name = name;
+            }
         }
 
-        /// <summary>처음 찾은 곳의 이름: 요금소는 곁의 나들목, 나머지는 그 자리의 구역. 없으면 빈 글.</summary>
+        /// <summary>찾은 곳의 이름: 요금소는 곁의 나들목, 나머지는 그 자리의 구역(나들목은 구역 밖에 있을 때가 많아 2km 안의 가장 가까운 구역까지). 없으면 빈 글.</summary>
         static string Area(Place p)
         {
             if (!Singleton<DistrictManager>.exists) return "";
             if (p.Kind == PlaceKind.Toll) return Near(p.At, 1500f, PlaceKind.Ic)?.Name ?? "";
+            string here = District(p.At);
+            for (float r = 200f; here.Length == 0 && r <= 2000f; r += 200f)
+                for (int i = 0; here.Length == 0 && i < 16; i++) here = District(p.At + new Vector3(Mathf.Cos(i * Mathf.PI / 8f), 0f, Mathf.Sin(i * Mathf.PI / 8f)) * r);
+            return here;
+        }
+
+        /// <summary>이 자리의 구역 이름(구역 밖이면 빈 글).</summary>
+        internal static string District(Vector3 at)
+        {
             var man = Singleton<DistrictManager>.instance;
-            byte d = man.GetDistrict(p.At);
+            byte d = man.GetDistrict(at);
             return d == 0 ? "" : man.GetDistrictName(d) ?? "";
         }
 
@@ -347,22 +380,39 @@ namespace RoadManager.Roads
 
         static int First(int no, int name) => no >= 0 ? no : name;
 
-        internal static bool Has(Kind k)
+        /// <summary>번호 · 이름 묶음의 첫 칸(없으면 −1).</summary>
+        internal static int Key(Kind k)
         {
             Slots(k, out int no, out int name, out _);
-            return First(no, name) >= 0;
+            return First(no, name);
         }
 
-        /// <summary>Numbers.Put 과 같은 규칙: 보기 글과 저절로 채운 칸만, force 면 손으로 적은 칸도.</summary>
+        internal static bool Has(Kind k) => Key(k) >= 0;
+
+        internal static bool Blank(Sign s)
+        {
+            Slots(s.Kind, out int no, out int name, out int roman);
+            bool None(int i) => i < 0 || s.Text[i].Length == 0;
+            return None(no) && None(name) && None(roman);
+        }
+
+        /// <summary>번호 · 이름 묶음이 보기 글 그대로임.</summary>
+        internal static bool Plain(Sign s)
+        {
+            Slots(s.Kind, out int no, out int name, out int roman);
+            var d = Faces.Defs(s.Kind);
+            bool Same(int i) => i < 0 || s.Text[i] == d[i].Default;
+            return Same(no) && Same(name) && Same(roman);
+        }
+
+        /// <summary>Numbers.Put 과 같은 규칙: 손대지 않은 칸만, force 면 손으로 적은 칸도.</summary>
         internal static bool Put(Sign s, Place p, bool draft, bool force)
         {
             Slots(s.Kind, out int no, out int name, out int roman);
             int first = First(no, name);
             if (first < 0) return false;
-            var d = Faces.Defs(s.Kind);
-            bool Plain(int i) => i < 0 || s.Text[i] == d[i].Default;
             bool auto = (s.Auto >> first & 1) != 0;
-            if (!auto && !force && (s.Place != 0 || !Plain(no) || !Plain(name) || !Plain(roman))) return false;
+            if (!auto && !force) return false;
             if (p != null && p.Named)
             {
                 bool other = Write(s, p) | s.Place != p.Id;
@@ -371,11 +421,15 @@ namespace RoadManager.Roads
                 return other;
             }
             if (!auto || !draft) return false;
+            bool any = s.Place != 0;
             foreach (int i in new[] { no, name, roman })
-                if (i >= 0) s.Text[i] = d[i].Default;
+            {
+                if (i < 0) continue;
+                any |= s.Text[i].Length > 0;
+                s.Text[i] = "";
+            }
             s.Place = 0;
-            s.Auto &= ~(1 << first);
-            return true;
+            return any;
         }
 
         /// <summary>휴게소 · 요금소 예고: 앞길 8km 안의 첫 휴게소나 요금소를 찾아 거리와 이름을 맞춤. 못 찾으면 대어 보는 판만 비움.</summary>
@@ -445,7 +499,7 @@ namespace RoadManager.Roads
             }
             Set(no, p.No.Trim());
             Set(name, Faces.Rest(s.Kind) ? p.Name.Trim() : p.Called(Faces.Korean(s.Kind)));
-            Set(roman, p.Roman.Trim());
+            Set(roman, p.Read(Faces.Korean(s.Kind)));
             return any;
         }
 
@@ -485,7 +539,7 @@ namespace RoadManager.Roads
             foreach (var o in All) ours |= now == o.Called(kor);
             if (!ours) return;
             s.Text[name] = p.Called(kor);
-            s.Text[name + 1] = p.Roman.Trim();
+            s.Text[name + 1] = p.Read(kor);
             if (!kor) s.Text[name - 1] = p.No.Trim();
         }
     }

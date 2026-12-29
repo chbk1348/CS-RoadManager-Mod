@@ -161,6 +161,7 @@ namespace RoadManager.Signs
             if (s != null && tool.Row < s.To.Length)
             {
                 s.To[tool.Row] = new Dest { Set = true, At = at };
+                Numbers.Untie(s, tool.Row * (s.Text.Length / s.To.Length));
                 Places.Row(s, tool.Row, Places.Near(at, 400f));
                 if (pane == Pane.List && Moving == null) Route.Again(s);
                 Changed();
@@ -282,10 +283,13 @@ namespace RoadManager.Signs
             {
                 menu = panel = default;
                 GUI.depth = 10; // 다른 모드 창 뒤에
-                if (Event.current.type == EventType.Repaint && Setting.Current.RouteMarks && Lines.All.Length > 0 && UIView.GetAView()?.enabled == true)
+                if (Event.current.type == EventType.Repaint && UIView.GetAView()?.enabled == true)
                 {
-                    Draw.Begin();
-                    RouteMarks();
+                    bool routes = Setting.Current.RouteMarks && Lines.All.Length > 0, spots = Setting.Current.PlaceMarks && Places.All.Length > 0;
+                    if (routes || spots) Draw.Begin();
+                    placed.Clear();
+                    if (routes) RouteMarks();
+                    if (spots) PlaceMarks();
                 }
                 return;
             }
@@ -294,11 +298,13 @@ namespace RoadManager.Signs
             // 이름은 'rmSign칸번호'
             string name = GUI.GetNameOfFocusedControl();
             focused = !string.IsNullOrEmpty(name) && name.StartsWith(Focus) && int.TryParse(name.Substring(Focus.Length), out int n) ? n : -1;
+            placed.Clear();
             if (OnLines || Setting.Current.RouteMarks) RouteMarks();
             if (OnLines) LineLabels();
             else if (OnSet) SetLabels();
             else if (OnFlow) FlowLabels();
             if (OnPlaces || tool.Row >= 0) PlaceLabels();
+            else if (Setting.Current.PlaceMarks) PlaceMarks();
             LedLabel();
             if (OnFixture) FixtureLabel();
             Spots();
@@ -447,7 +453,50 @@ namespace RoadManager.Signs
             else Signed(s, w, gantry || pole || twin, exit);
             if (pane != Pane.List) return;
             Line(w);
+            if (Moving == null) Adjust(s, w);
             Kept(s, w);
+        }
+
+        /// <summary>놓은 판을 돌리고 조금씩 옮김. 끌어서 크게, 단추로 한 칸씩.</summary>
+        static void Adjust(Sign s, float w)
+        {
+            Vector3 was = s.Shift, from = s.Spot;
+            s.Turn = Nudge(w, "회전", s.Turn, 180f, 1f, "왼쪽 ", "오른쪽 ", "도");
+            s.Shift.x = Nudge(w, "옆으로", was.x, 15f, 0.1f, "왼쪽 ", "오른쪽 ", "m");
+            s.Shift.z = Nudge(w, "앞뒤로", was.z, 15f, 0.1f, "뒤 ", "앞 ", "m");
+            s.Shift.y = Nudge(w, "높이", was.y, 5f, 0.1f, "-", "+", "m");
+            // 기둥 하나로 땅에 선 것은 옮긴 자리의 땅 높이를 따라감
+            if ((s.Shift.x != was.x || s.Shift.z != was.z) && !Faces.Gantry(s.Kind) && s.ShelfL + s.ShelfR <= 0f)
+            {
+                var land = Singleton<TerrainManager>.instance;
+                if (!SignTool.High(from.y, from)) s.Shift.y = Mathf.Clamp(s.Shift.y + land.SampleDetailHeight(s.Spot) - land.SampleDetailHeight(from), -5f, 5f);
+            }
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "처음 자리로", Tone.Neutral, default, default, enabled: s.Turn != 0f || s.Shift != Vector3.zero))
+            {
+                s.Turn = 0f;
+                s.Shift = Vector3.zero;
+            }
+            fy += Ux.BtnH + Gap;
+            Line(w);
+        }
+
+        static float Nudge(float w, string label, float value, float most, float step, string less, string more, string unit)
+        {
+            const float LabelW = 64f, ValueW = 88f, B = Ux.StepperBtn;
+            var r = new Rect(Pad, fy, w, FieldH);
+            fy += FieldH + Gap;
+            float right = r.xMax - B * 2f - Ux.StepperGap * 2f, mid = Mathf.Round(r.center.y);
+            float shown = Mathf.Round(value / step) * step;
+            if (Draw.Repaint)
+            {
+                Draw.Text(new Rect(r.x, r.y, LabelW, r.height), label, Ux.FontBody, Pal.InkTxt);
+                string number = Mathf.Abs(shown).ToString(step < 1f ? "0.0" : "0", System.Globalization.CultureInfo.InvariantCulture) + unit;
+                Draw.Text(new Rect(right - ValueW, r.y, ValueW, r.height), Mathf.Abs(shown) < step * 0.5f ? "0" + unit : (shown < 0f ? less : more) + number, Ux.FontBody, Pal.InkSub, false, TextAnchor.MiddleRight);
+            }
+            float to = Slider.In(new Rect(r.x + LabelW, mid - Ux.SliderH * 0.5f, right - ValueW - r.x - LabelW - Gap, Ux.SliderH), value, -most, most, step, out _);
+            if (IconButton.Paint(new Rect(r.xMax - B * 2f - Ux.StepperGap, mid - B * 0.5f, B, B), Icons.Minus, null, Tone.Neutral, Ux.IconS, value > -most)) to = Mathf.Max(-most, shown - step);
+            if (IconButton.Paint(new Rect(r.xMax - B, mid - B * 0.5f, B, B), Icons.Plus, null, Tone.Neutral, Ux.IconS, value < most)) to = Mathf.Min(most, shown + step);
+            return to;
         }
 
         /// <summary>글을 적는 안내판의 칸들.</summary>
@@ -492,14 +541,21 @@ namespace RoadManager.Signs
             }
             Preview(s, w);
             Rows(s, w);
-            if (pane == Pane.List && Moving == null && Numbers.Any(s.Kind))
+            if (!Faces.Korean(s.Kind)) Small(w, InJapanese);
+            if (Numbers.Any(s.Kind))
             {
-                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "길의 노선과 이름으로 채우기", Tone.Neutral, default, default))
+                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "자동 채우기", Tone.Neutral, default, default))
                 {
-                    var made = s.Copy();
                     GUIUtility.keyboardControl = 0;
-                    if (Numbers.Fill(made, false, true)) Replace(s, made);
-                    else Toast.Show("이 길과 앞 갈림목에서 새로 채울 것이 없어요", ToastKind.Info);
+                    if (pane == Pane.List && Moving == null)
+                    {
+                        AutoFill(s);
+                        return;
+                    }
+                    Numbers.Again(s);
+                    if (tool.Placed) Numbers.Fill(s, true, false);
+                    Changed();
+                    if (!tool.Placed) Toast.Show("길을 가리키면 노선과 이름이 채워져요", ToastKind.Info);
                 }
                 fy += Ux.BtnH + Gap;
             }
@@ -535,11 +591,48 @@ namespace RoadManager.Signs
             }
         }
 
+        const string Nothing = "새로 채울 것이 없어요. 노선을 긋거나 분기점 · 나들목에 이름을 적어 주세요";
+
+        /// <summary>놓은 판 하나를 길을 보고 채움. 손으로 적은 칸도 바꾸므로 되돌릴 수 있게.</summary>
+        static void AutoFill(Sign s)
+        {
+            var made = s.Copy();
+            if (!Numbers.Fill(made, false, true))
+            {
+                Toast.Show(Nothing, ToastKind.Info);
+                return;
+            }
+            Replace(s, made);
+            Toast.Show("길을 보고 채웠어요", ToastKind.Success, "되돌리기", null, () => Replace(made, s));
+        }
+
+        /// <summary>놓은 판 모두의 빈 칸을 채움. 손으로 적은 글은 그대로 둠.</summary>
+        static void AutoFillAll()
+        {
+            var was = SignSave.All;
+            var all = (Sign[])was.Clone();
+            int n = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                var made = all[i].Copy();
+                made.Auto |= Numbers.Empty(made);
+                if (Numbers.Fill(made, false, false)) n++;
+                else if (made.Auto == all[i].Auto) continue;
+                World.Free(all[i]);
+                all[i] = made;
+                Route.Again(made);
+            }
+            SignSave.All = all;
+            listFrom = null;
+            Toast.Show(n > 0 ? $"안내판 {n}개를 채웠어요" : Nothing, n > 0 ? ToastKind.Success : ToastKind.Info);
+        }
+
         /// <summary>놓은 출구점 안내판의 기둥을 바꿈. 서는 자리가 달라 같은 길 · 같은 쪽(양쪽은 갈라지는 끝)에 다시 맞춤.</summary>
         static void Repole(Sign s, Kind kind)
         {
             var made = s.Copy();
             made.Restand(kind);
+            made.Shift = Vector3.zero;
             string why = "이 안내판이 보는 길을 못 찾았어요";
             if (Route.Road(s, out ushort seg, out var mid, out _))
             {
@@ -558,7 +651,7 @@ namespace RoadManager.Signs
             Replace(s, made);
         }
 
-        /// <summary>고가를 지원하기 전에 고가 옆 땅이나 허공에 세운 것을 다리 옆 받침으로 옮김(도구를 열 때).</summary>
+        /// <summary>옛 규칙으로 세운 것(갓길 안쪽 · 고가 옆 허공)을 길 끝이나 다리 옆 받침으로 옮김(도구를 열 때).</summary>
         static void Lift()
         {
             Sign[] all = null;
@@ -601,6 +694,7 @@ namespace RoadManager.Signs
                     Moving = s;
                     tool.Placed = false;
                     tool.Draft = s.Copy();
+                    tool.Draft.Shift = Vector3.zero; // 새 자리에서는 누른 곳에 바로 서게
                 }
             }
             if (Button.Paint(new Rect(Pad + half + Gap, fy, half, Ux.BtnH), "지우기", Tone.Danger, default, default, IcDel)) Remove(Moving ?? s); // 옮기는 중의 s 는 사본
@@ -611,6 +705,8 @@ namespace RoadManager.Signs
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "함께 세운 " + set + "개 모두 지우기", Tone.Danger, default, default, IcDel)) RemoveSet(s.Set);
             fy += Ux.BtnH;
         }
+
+        const string InJapanese = "한국어로 적으면 판에는 일본어로 그려요. 표에 없는 지명은 가타카나로 나와요.";
 
         /// <summary>글 칸들(묶음마다 한 줄).</summary>
         static void Rows(Sign s, float w)
@@ -713,8 +809,10 @@ namespace RoadManager.Signs
                 string was = s.Text[i], now = Textfield.In(r, was, defs[i].Type == Field.Number ? 4 : defs[i].Type == Field.Roman ? 32 : 20, defs[i].Name, name: Focus + i, font: Ux.FontBody);
                 if (now == was) continue;
                 s.Text[i] = Clean(now);
+                if (defs[i].Type == Field.Text && i + 1 < defs.Length && defs[i + 1].Type == Field.Roman) s.Text[i + 1] = Reading.Follow(was, s.Text[i], s.Text[i + 1], kor);
                 Links.Untie(s, i);
                 Places.Untie(s, i);
+                Numbers.Untie(s, i);
                 Changed();
             }
             fy += FieldH + Gap;
@@ -844,7 +942,8 @@ namespace RoadManager.Signs
         static void Spots(Camera cam, Sign s, int field)
         {
             if (s?.Model == null) return;
-            var turn = Quaternion.Euler(0f, s.Yaw, 0f);
+            var turn = Quaternion.Euler(0f, s.Face, 0f);
+            var foot = s.Spot;
             foreach (var p in s.Model.Panels)
             {
                 if (!p.Spots.TryGetValue(field, out var q)) continue;
@@ -852,7 +951,7 @@ namespace RoadManager.Signs
                 Vector2 lo = Vector2.one * float.MaxValue, hi = Vector2.one * float.MinValue;
                 float top = float.MaxValue;
                 bool seen = true;
-                Vector3 On(float x, float y) => cam.WorldToScreenPoint(s.At + turn * new Vector3(p.X - p.Width * 0.5f + x * k, p.Y + tall - y * k, p.Z));
+                Vector3 On(float x, float y) => cam.WorldToScreenPoint(foot + turn * new Vector3(p.X - p.Width * 0.5f + x * k, p.Y + tall - y * k, p.Z));
                 for (int i = 0; i < 4; i++)
                 {
                     var v = On(q[i % 2 == 0 ? 0 : 2], q[i < 2 ? 1 : 3]);
@@ -890,6 +989,11 @@ namespace RoadManager.Signs
             var all = SignSave.All;
             ListText(all);
             Note(w, all.Length == 0 ? "아직 놓은 안내판이 없어요." : "고르면 그 자리로 가요.");
+            if (all.Length > 0)
+            {
+                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "모두 자동 채우기", Tone.Neutral, default, default, tip: "빈 칸만 채우고 직접 적은 글은 그대로 둬요")) AutoFillAll();
+                fy += Ux.BtnH + Gap;
+            }
             const float rowH = Ux.Step56;
             for (int i = 0; i < all.Length; i++)
             {
@@ -908,8 +1012,8 @@ namespace RoadManager.Signs
                 if (c != null)
                 {
                     c.ClearTarget();
-                    c.m_targetPosition = s.At;
-                    c.m_targetAngle = new Vector2(s.Yaw, 25f);
+                    c.m_targetPosition = s.Spot;
+                    c.m_targetAngle = new Vector2(s.Face, 25f);
                     c.m_targetSize = 40f;
                 }
                 return;
@@ -960,7 +1064,8 @@ namespace RoadManager.Signs
 
         static void One(Sign s, Vector3 eye, ref bool built, float seen = FarDistance)
         {
-            float d = (s.At - eye).magnitude;
+            var at = s.Spot;
+            float d = (at - eye).magnitude;
             if (d > seen)
             {
                 // 한 번 본 것을 모두 들고 있으면 문형 하나에 5MB 씩 쌓임
@@ -1016,7 +1121,7 @@ namespace RoadManager.Signs
                     return;
                 }
             }
-            s.Model.Draw(s.At, Quaternion.Euler(0f, s.Yaw, 0f), d < NearDistance, layer, block, lit);
+            s.Model.Draw(at, Quaternion.Euler(0f, s.Face, 0f), d < NearDistance, layer, block, lit);
         }
 
         /// <summary>글꼴을 읽음: 한동안 안 쓰면 Draw 가 버림.</summary>

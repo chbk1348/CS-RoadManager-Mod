@@ -285,7 +285,7 @@ namespace RoadManager.Signs
         {
             bool l = f[0].Length > 0, r = f[10].Length > 0, two = f[4].Length > 0 && f[8].Length > 0, up = f[4].Length > 0 || f[8].Length > 0;
             float c = l ? 200f : 120f, t = two ? 84f : 62f;
-            p.Way($"M{c} 172V{(up ? t + 14f : 142f)}", 10f, W);
+            if (up || l || r) p.Way($"M{c} 172V{(up ? t + 14f : 142f)}", 10f, W);
             if (up) Head(p, c, t, 0f, 10f);
             if (l) { p.Way($"M{c} 142H{c - 67f}", 10f, W); Head(p, c - 82f, 142f, -90f, 10f); }
             if (r) { p.Way($"M{c} 142H{c + 67f}", 10f, W); Head(p, c + 82f, 142f, 90f, 10f); }

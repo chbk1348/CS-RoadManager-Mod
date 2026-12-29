@@ -172,6 +172,15 @@ namespace RoadManager.Signs
             }
             fy += FieldH + Ux.Step16;
             Rows(SetForm, w);
+            if (japan) Small(w, InJapanese);
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "자동 채우기", Tone.Neutral, default, default))
+            {
+                GUIUtility.keyboardControl = 0;
+                Numbers.Again(SetForm);
+                if (sites.Length > 0) Arrange();
+                else Toast.Show("지도에서 자리를 누르면 채워져요", ToastKind.Info);
+            }
+            fy += Ux.BtnH + Gap;
             Line(w);
             Title(w, "세울 곳");
             int n = 0;

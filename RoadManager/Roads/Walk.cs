@@ -52,6 +52,11 @@ namespace RoadManager.Roads
 
         public bool Fast(ushort seg) => fast(seg);
 
+        /// <summary>이 쪽으로 갈 때 닿는 교차로 · 교차로의 자리.</summary>
+        public ushort Head(ushort seg, bool toEnd) => toEnd ? segs[seg].m_endNode : segs[seg].m_startNode;
+
+        public Vector3 Pos(ushort node) => nodes[node].m_position;
+
         public float Length(ushort seg) => segs[seg].m_averageLength;
 
         /// <summary>차가 가는 쪽으로 두 끝(왕복이면 시작 → 끝).</summary>

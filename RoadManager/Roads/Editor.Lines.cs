@@ -212,7 +212,6 @@ namespace RoadManager.Signs
             var cam = Camera.main;
             if (!Draw.Repaint || cam == null) return;
             const float Size = 58f;
-            placed.Clear();
             var eye = cam.transform.position;
             for (var kind = LineKind.Highway; kind <= LineKind.Local; kind++)
                 foreach (var l in Lines.All)
@@ -269,15 +268,16 @@ namespace RoadManager.Signs
             {
                 if (i > 0 && i == line.Points.Length - 1 && line.Solved && line.Label.Length > 0) MapLabel.Put(cam, line.Points[i], line.Label, Km(line.Length));
                 var s = cam.WorldToScreenPoint(line.Points[i]);
-                if (s.z > 0f) Number(new Vector2(s.x, Screen.height - s.y) / Draw.S, R, i + 1);
+                if (s.z > 0f) Number(new Vector2(s.x, Screen.height - s.y) / Draw.S, R, i + 1, i == 0);
             }
         }
 
-        static void Number(Vector2 at, float r, int n)
+        /// <summary>번호가 든 점. 공통 지도 표시(Marks)와 같게 시작점은 흰 면에 색 테두리, 나머지는 색 면에 흰 테두리.</summary>
+        static void Number(Vector2 at, float r, int n, bool start = false)
         {
-            Draw.Dot(at, r, Pal.MapEdge);
-            Draw.Dot(at, r - 2f, Pal.MapArea);
-            Draw.Text(new Rect(at.x - r, at.y - r, r * 2f, r * 2f), n.ToString(), Ux.FontCaption, Pal.MapOnArea, true, TextAnchor.MiddleCenter);
+            Draw.Dot(at, r, start ? Pal.MapArea : Pal.MapEdge);
+            Draw.Dot(at, r - Ux.MarkHalo, start ? Pal.MapHandle : Pal.MapArea);
+            Draw.Text(new Rect(at.x - r, at.y - r, r * 2f, r * 2f), n.ToString(), Ux.FontCaption, start ? Pal.MapArea : Pal.MapOnArea, true, TextAnchor.MiddleCenter);
         }
 
         static string Km(float m) => (m / 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "km";
@@ -332,9 +332,17 @@ namespace RoadManager.Signs
             const float NoW = 52f;
             float half = Mathf.Floor((w - NoW - Gap * 2f) * 0.5f);
             line.No = LineField(new Rect(Pad, fy, NoW, FieldH), line.No, 4, "번호", "rmLineNo");
+            string was = line.Name;
             line.Name = LineField(new Rect(Pad + NoW + Gap, fy, half, FieldH), line.Name, 20, "이름", "rmLineName");
+            line.Roman = Reading.Follow(was, line.Name, line.Roman, !line.Japan);
             line.Roman = LineField(new Rect(Pad + NoW + Gap * 2f + half, fy, half, FieldH), line.Roman, 32, "로마자", "rmLineRoman");
             fy += FieldH + Gap;
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "번호 랜덤으로 정하기", Tone.Neutral, default, default, tip: "이 나라와 도로 종류에 맞고 아직 안 쓴 번호를 골라요"))
+            {
+                GUIUtility.keyboardControl = 0; // 번호 칸에 커서가 있으면 새 번호가 안 보임
+                line.No = Dice.Roll(line, Lines.All, dice);
+            }
+            fy += Ux.BtnH + Gap;
             string label = line.Label;
             if (label.Length > 0)
             {
@@ -361,7 +369,7 @@ namespace RoadManager.Signs
                 if (known && i > 0) km += line.Legs[i - 1];
                 if (Draw.Repaint)
                 {
-                    Number(new Vector2(r.x + Ux.Step12, r.center.y), Ux.Step12, i + 1);
+                    Number(new Vector2(r.x + Ux.Step12, r.center.y), Ux.Step12, i + 1, i == 0);
                     Draw.Text(new Rect(r.x + Ux.Step32, r.y, w, r.height), PointNames[i == 0 ? 0 : last ? 2 : 1], Ux.FontBody, Pal.InkTxt);
                     if (known) Draw.Text(new Rect(r.x, r.y, w - r.height - Gap, r.height), i > 0 && line.Legs[i - 1] <= 0f ? "안 이어짐" : Km(km), Ux.FontBody, Pal.InkSub, false, TextAnchor.MiddleRight);
                 }
@@ -389,6 +397,8 @@ namespace RoadManager.Signs
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), editing != null ? "저장" : "노선 만들기", Tone.Primary, default, default, enabled: ready)) Commit();
             fy += Ux.BtnH;
         }
+
+        static readonly System.Random dice = new();
 
         static string LineField(Rect r, string was, int max, string hint, string name)
         {

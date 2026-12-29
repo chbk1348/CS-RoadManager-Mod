@@ -228,7 +228,7 @@ namespace RoadManager.Signs
             }
             if (Faces.Led(s.Kind)) return Screen(s);
             if (!Faces.Gantry(s.Kind)) return Mast(s, s.Room);
-            var f = s.Text;
+            var f = Reading.Shown(s);
             var list = new List<Panel>();
             float w = s.LaneR - s.LaneL, lane = w / Mathf.Max(1, s.Lanes);
             Panel Hang(Plate p, float from, float to, float max = float.MaxValue)
@@ -312,7 +312,7 @@ namespace RoadManager.Signs
         static Panel[] Twin(Sign s)
         {
             const float Gap = 1.1f; // 사진에서 판 폭의 0.3배
-            var f = s.Text;
+            var f = Reading.Shown(s);
             bool kor = Faces.Korean(s.Kind);
             float side = s.Left ? -1f : 1f, low = 5f + Lift(s);
             var off = kor ? Faces.KrOff(f, !s.Left) : Faces.JpGore(f, !s.Left);
@@ -337,7 +337,7 @@ namespace RoadManager.Signs
         internal static Panel[] Mast(Sign s, float room)
         {
             if (Faces.Twin(s.Kind)) return Twin(s);
-            var f = s.Text;
+            var f = Reading.Shown(s);
             var list = new List<Panel>();
             float y = 5f + Lift(s), scale = 0f;
             void Put(Plate p)
@@ -533,7 +533,7 @@ namespace RoadManager.Signs
         /// <summary>고가 옆면에 붙인 콘크리트 받침(윗면 = 길 높이). 한쪽이면 바깥으로 갈수록 얇고, 두 길 사이면 양쪽에 걸침. out · deep = 기둥 바깥 · 앞뒤 여유.</summary>
         static void Shelf(Shape s, Sign sign, float outer, float deep)
         {
-            float l = sign.ShelfL, r = sign.ShelfR;
+            float l = sign.Reach(false), r = sign.Reach(true);
             if (l > 0f && r > 0f) s.Prism(new[] { new Vector2(-l - Into, -0.7f), new Vector2(r + Into, -0.7f), new Vector2(r + Into, 0f), new Vector2(-l - Into, 0f) }, -deep, deep);
             else if (r > 0f) Shelf(s, 0f, 0f, r, outer, -deep, deep);
             else if (l > 0f) Shelf(s, 0f, 0f, -l, outer, -deep, deep);
@@ -596,7 +596,7 @@ namespace RoadManager.Signs
             for (int k = 0; k < 2; k++)
             {
                 float x = k == 0 ? sign.PostL : sign.PostR, foot = k == 0 ? sign.FootL : sign.FootR, w = r / 0.15f;
-                float shelf = k == 0 ? sign.ShelfL : sign.ShelfR;
+                float shelf = sign.Reach(k == 1);
                 if (shelf > 0f) Shelf(s, x, foot, k == 0 ? shelf : -shelf, 0.65f, -0.65f, Deep + 0.65f);
                 foreach (float z in deep)
                 {
@@ -759,7 +759,7 @@ namespace RoadManager.Signs
             return !rough && shape.V.Count > 65000 ? Frame(s, panels, true, shape) : shape;
         }
 
-        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.ShelfL, s.ShelfR };
+        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.Reach(false), s.Reach(true) };
 
         /// <summary>목적지까지 잰 거리들을 한 값으로(하나라도 바뀌면 달라짐).</summary>
         static float Miles(Sign s)
@@ -771,7 +771,7 @@ namespace RoadManager.Signs
 
         public bool Fits(Sign s)
         {
-            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.ShelfL, 0.05f) && Same(14, s.ShelfR, 0.05f);
+            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.Reach(false), 0.05f) && Same(14, s.Reach(true), 0.05f);
         }
 
         bool Same(int i, float v, float slack = 0.01f) => Mathf.Abs(shape[i] - v) <= slack;

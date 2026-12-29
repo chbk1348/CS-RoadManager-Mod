@@ -134,8 +134,9 @@ namespace RoadManager.Traffic
             }
             // 게임의 VehicleAI.CalculateTargetSpeed 와 같은 식
             float free = Mathf.Min(Mathf.Min(1000f / (1f + net.m_lanes.m_buffer[id].m_curve * 1000f / info.m_turning) + 2f, 8f * Limit(id, lane)), info.m_maxSpeed);
-            if (free < 0.1f) return;
             float go = v.GetLastFrameVelocity().magnitude;
+            // 회전 값이 0 인 차 에셋이나 튄 속도는 숫자가 아닌 값이 되고, 한 번 섞이면 평균이 끝까지 망가짐(그래서 거꾸로 견줌)
+            if (!(free >= 0.1f) || !(go < 1000f)) return;
             int slot = Slot(pos.m_segment, (lane.m_finalDirection & NetInfo.Direction.Forward) != 0 == ((seg.m_flags & NetSegment.Flags.Invert) == 0));
             nowCars[slot] += 1f;
             nowRatio[slot] += Mathf.Min(1f, go / free);

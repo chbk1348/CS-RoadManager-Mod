@@ -55,8 +55,30 @@ namespace RoadManager.Signs
         public float LaneL, LaneR;
         public int Lanes;
 
-        /// <summary>길을 보고 저절로 채운 노선 칸(비트 = 칸 번호). 손으로 고치면 지워지고, 옮기면 새 길에 맞춰 다시 채움.</summary>
-        [NonSerialized] public int Auto;
+        /// <summary>길을 보고 저절로 채울 노선 · 이름 칸(비트 = 묶음의 첫 칸 번호). 손으로 고치면 지워지고, 옮기면 새 길에 맞춰 다시 채움.</summary>
+        public int Auto;
+
+        /// <summary>손으로 돌린 각도(도, 위에서 볼 때 오른쪽이 +) · 옮긴 거리(m, 차가 가는 쪽 기준 오른쪽 · 위 · 앞이 +). At · Yaw 는 길에 맞춘 그대로라 거리 재기와 자리 다시 맞추기에 영향이 없음.</summary>
+        public float Turn;
+        public Vector3 Shift;
+
+        /// <summary>실제로 서는 자리와 방향.</summary>
+        public Vector3 Spot
+        {
+            get
+            {
+                float co = Mathf.Cos(Yaw * Mathf.Deg2Rad), si = Mathf.Sin(Yaw * Mathf.Deg2Rad);
+                return At + new Vector3(Shift.x * co + Shift.z * si, Shift.y, Shift.z * co - Shift.x * si);
+            }
+        }
+        public float Face => Yaw + Turn;
+
+        /// <summary>고가 받침의 길이: 옆으로 옮긴 만큼 늘이고 줄여 다리 옆면에 닿게. shortcut: 돌린 각도는 셈하지 않음, 고가에서 크게 돌리는 일이 생기면 맞출 것.</summary>
+        public float Reach(bool right)
+        {
+            float shelf = right ? ShelfR : ShelfL;
+            return shelf > 0f ? Mathf.Max(0f, shelf + (right != Faces.Gantry(Kind) ? -Shift.x : Shift.x)) : 0f;
+        }
         /// <summary>그려 둔 것(그릴 때 만들고, 바뀌거나 지우면 버림).</summary>
         [NonSerialized] public SignModel Model;
         /// <summary>모양을 만들다 실패함: 고칠 때까지 그리지 않음.</summary>
@@ -65,11 +87,13 @@ namespace RoadManager.Signs
         [NonSerialized] public Leds.State Now;
         [NonSerialized] public Page[] Pages;
 
-        public static Sign New(Kind k)
+        /// <summary>글 칸은 비우고, 고르는 칸(화살표 · 시설)만 처음 값. sample = 보기 글까지 넣음(자가 검사).</summary>
+        public static Sign New(Kind k, bool sample = false)
         {
             var d = Faces.Defs(k);
             var s = new Sign { Kind = k, Text = new string[d.Length], To = new Dest[Faces.Rows(k)], Link = new int[d.Length] };
-            for (int i = 0; i < d.Length; i++) s.Text[i] = d[i].Default;
+            for (int i = 0; i < d.Length; i++) s.Text[i] = sample || d[i].Type is Field.Turn or Field.Shop ? d[i].Default : "";
+            s.Auto = Roads.Numbers.Slots(k);
             return s;
         }
 
@@ -101,6 +125,7 @@ namespace RoadManager.Signs
             // Y형의 왼쪽은 새로 생긴 칸이라 길의 노선으로 채우게 둠
             s.Auto = fork ? (Auto & 1) << 6 | 1 << 1 : Auto >> 6 & 1;
             s.Auto |= (fork ? Auto >> 6 & 1 : 0) << 10 | (fork ? 0 : Auto >> 10 & 1) << 6;
+            s.Auto |= fork ? (Auto >> 2 & 1) << 8 | 1 << 3 : (Auto >> 8 & 1) << 2;
             if (fork && s.Text[11].Length > 0 && !s.Text[11].EndsWith("분기점")) s.Text[11] += "분기점";
             return s;
         }
@@ -172,6 +197,9 @@ namespace RoadManager.Signs
             w.Write(Ahead);
             w.Write(ShelfL); w.Write(ShelfR);
             w.Write(Place);
+            w.Write(Turn);
+            w.Write(Shift.x); w.Write(Shift.y); w.Write(Shift.z);
+            w.Write(Auto);
         }
 
         public static Sign Read(BinaryReader r)
@@ -232,6 +260,19 @@ namespace RoadManager.Signs
                 if (!(s.ShelfL >= 0f && s.ShelfL < 50f && s.ShelfR >= 0f && s.ShelfR < 50f)) s.ShelfL = s.ShelfR = 0f;
             }
             if (r.BaseStream.Position < r.BaseStream.Length) s.Place = r.ReadInt32();
+            // 돌리기 · 옮기기가 생기기 전의 저장은 여기서 끝남. 그때는 보기 글이 남은 칸이 저절로 채울 칸
+            if (r.BaseStream.Position < r.BaseStream.Length)
+            {
+                s.Turn = r.ReadSingle();
+                s.Shift = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                if (!(Mathf.Abs(s.Turn) <= 360f && s.Shift.magnitude < 100f))
+                {
+                    s.Turn = 0f;
+                    s.Shift = Vector3.zero;
+                }
+                s.Auto = r.ReadInt32();
+            }
+            else s.Auto = Roads.Numbers.Untouched(s);
             return s;
         }
     }

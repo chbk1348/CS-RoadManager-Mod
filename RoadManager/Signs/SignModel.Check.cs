@@ -29,19 +29,40 @@ namespace RoadManager.Signs
                 }
             // 옆 도로 차로 앞에서 멈춤 · 멀면 끝선 자리 그대로 · 겹치는 갈림길과 좁은 가운데 선은 무시
             if (SignTool.Between(6f, 8f, 8.9f, 0f) != 7f || SignTool.Between(6f, 20f, 8.9f, 0f) != 8.9f || SignTool.Between(6f, 5f, 8.9f, 0f) != 8.9f || SignTool.Between(-0.2f, 0.2f, 8.9f, 1f) != 8.9f) return "문형 기둥 자리";
+            // 인도가 있으면 연석까지, 없으면 갓길 끝까지(길 폭이 아주 넓게 잡힌 에셋은 차로에서 3.5m 까지)
+            if (SignTool.Edge(8f, 2f, 5f, false) != 6f || SignTool.Edge(8f, 2f, 6f, true) != 8f || SignTool.Edge(20f, 2f, 6f, true) != 18f || SignTool.Edge(30f, 25f, 6f, true) != 9.5f || SignTool.Edge(8f, 3f, 7f, false) != 7f) return "길 끝선";
             string way = CheckRoute();
             if (way != null) return "거리: " + way;
-            var arrow = Sign.New(Kind.KrAhead);
+            var arrow = Sign.New(Kind.KrAhead, true);
             arrow.Link[0] = 9;
             Sign fork = arrow.Reshaped(), back = fork.Reshaped();
             if (!Faces.Korean(fork.Kind) || fork.Text[8] != "새솔" || fork.Text[11] != "새솔분기점" || fork.Text[3] != "" || fork.Link[6] != 9 || back.Kind != Kind.KrAhead || back.Link[0] != 9 || back.Text[3] != "Saesol" || back.Text[6] != "7" || back.Text.Length != arrow.Text.Length) return "출구 예고 모양 바꾸기";
-            var stand = Sign.New(Kind.KrGantry);
+            var stand = Sign.New(Kind.KrGantry, true);
             string was = string.Join("|", stand.Text);
             stand.Ahead = true;
             stand.Restand(Kind.KrTwin);
             if (stand.Text.Length != Faces.Defs(Kind.KrTwin).Length || stand.Link.Length != stand.Text.Length || stand.Ahead || !string.Join("|", stand.Text).StartsWith(was)) return "기둥 바꾸기";
             for (int i = 0; i < Faces.Defs(Kind.KrGantry).Length; i++)
                 if (Faces.Defs(Kind.KrGantry)[i].Type != Faces.Defs(Kind.KrTwin)[i].Type) return "기둥 양쪽의 칸 " + i;
+            string read = Reading.SelfCheck();
+            if (read != null) return "이름 바꾸기: " + read;
+            for (var k = Kind.KrGuide; k <= Kind.JpToll; k++)
+            {
+                if (!Faces.Placed(k)) continue;
+                // 새로 놓는 판은 빈 칸으로 시작해도 모양이 있음
+                var empty = Sign.New(k);
+                empty.Lanes = 2;
+                empty.LaneL = -3.6f;
+                empty.LaneR = 3.6f;
+                empty.PostL = -5f;
+                empty.PostR = 5f;
+                empty.Room = 6f;
+                for (int i = 0; i < empty.Text.Length; i++)
+                    if (empty.Text[i].Length > 0 && Faces.Defs(k)[i].Type is not (Field.Turn or Field.Shop)) return "처음부터 글이 있음 " + k;
+                foreach (var p in Arrange(empty))
+                    if (!(p.Width > 0.5f && p.Plate.Tall(p.Width) > 0.2f)) return "빈 판 " + k;
+                if (Arrange(empty).Length == 0 || !Faces.Gantry(k) && !Faces.Led(k) && Mast(empty, float.MaxValue).Length == 0) return "빈 판이 없음 " + k;
+            }
             string line = Roads.Check.Run();
             if (line != null) return "노선: " + line;
             string flow = Traffic.Check.Run();
@@ -97,7 +118,9 @@ namespace RoadManager.Signs
         static string CheckOne(Kind k, int lanes, bool left, string dump)
         {
             float w = lanes * 3.6f, edge = w * 0.5f + 1f;
-            var s = Sign.New(k);
+            var s = Sign.New(k, true);
+            s.Turn = -25f;
+            s.Shift = new Vector3(0.3f, 0.5f, -1.5f);
             s.Left = left;
             s.Lanes = lanes;
             s.LaneL = -w * 0.5f;
@@ -118,7 +141,7 @@ namespace RoadManager.Signs
             s.Goal = new Dest { Set = true, At = new Vector3(7f, 8f, 9f) };
             var raw = new List<byte[]>();
             var back = SignSave.Unpack(SignSave.Pack(new[] { s, s }, raw), raw);
-            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || back[1].ShelfL != s.ShelfL || back[1].ShelfR != s.ShelfR || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
+            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || back[1].ShelfL != s.ShelfL || back[1].ShelfR != s.ShelfR || back[1].Turn != s.Turn || back[1].Shift != s.Shift || back[1].Auto != s.Auto || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
             s = back[0];
             var all = Arrange(s);
             if (all.Length == 0) return "판 없음";
@@ -148,8 +171,12 @@ namespace RoadManager.Signs
             // 판 가운데 · 기둥 발치를 보면 잡히고, 옆을 보면 안 잡힘
             s.Model = new SignModel { Panels = all };
             s.At = new Vector3(40f, 3f, -70f);
-            float co = Mathf.Cos(s.Yaw * Mathf.Deg2Rad), si = Mathf.Sin(s.Yaw * Mathf.Deg2Rad);
-            Vector3 World(float x, float y, float z) => s.At + new Vector3(x * co + z * si, y, z * co - x * si);
+            // 옆 · 앞은 길 기준, 돌리기는 옮긴 자리에서
+            var foot = s.At + new Vector3(0.3f * 0.8660254f - 1.5f * 0.5f, 0.5f, -1.5f * 0.8660254f - 0.3f * 0.5f);
+            if ((s.Spot - foot).magnitude > 0.001f || s.Face != 5f) return "옮긴 자리 " + s.Spot;
+            if (s.ShelfL > 0f && Mathf.Abs(s.Reach(false) - (Faces.Gantry(k) ? 0.6f : 1.2f)) > 0.001f || s.ShelfR > 0f && Mathf.Abs(s.Reach(true) - (Faces.Gantry(k) ? 1.2f : 0.6f)) > 0.001f) return "옮긴 뒤의 고가 받침";
+            float co = Mathf.Cos(s.Face * Mathf.Deg2Rad), si = Mathf.Sin(s.Face * Mathf.Deg2Rad);
+            Vector3 World(float x, float y, float z) => foot + new Vector3(x * co + z * si, y, z * co - x * si);
             var eye = World(3f, 25f, -40f);
             bool Sees(Vector3 at) => SignTool.Hit(s, eye, (at - eye).normalized) < 1000f;
             foreach (var p in all)

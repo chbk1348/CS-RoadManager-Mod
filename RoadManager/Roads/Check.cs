@@ -9,7 +9,7 @@ namespace RoadManager.Roads
     /// <summary>노선 자가 검사(문제 없으면 null). 게임 밖에서도 돌아감.</summary>
     internal static class Check
     {
-        internal static string Run() => Labels() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
+        internal static string Run() => Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
 
         static string Labels()
         {
@@ -163,19 +163,19 @@ namespace RoadManager.Roads
             if (got.Through != null || got.Exit != main) return "빠져나가는 노선";
             got = Numbers.Cross(w, On, 11, 12);
             if (got.Through != road || got.Right != main || got.Fast != main || got.Left != null) return "교차로의 노선";
-            // 보기 글은 채우고, 손으로 적은 칸은 두고, 노선이 없는 길로 가면 보기 글로
-            var sign = Sign.New(Kind.JpGantry);
-            string first = string.Join("|", sign.Text);
+            // 손대지 않은 칸은 채우고, 손으로 적은 칸은 두고, 노선이 없는 길로 가면 비움
+            var sign = Sign.New(Kind.JpGantry, true);
             var both = new Numbers.Found { Through = main, Exit = other };
             if (!Numbers.Put(sign, both, true, false) || sign.Text[0] != "E2" || sign.Text[7] != "E1" || sign.Text[1] != "西道" || sign.Link[7] != 1) return "노선 칸 채우기";
             if (Numbers.Put(sign, both, true, false)) return "같은 노선을 또 채움";
             Links.Untie(sign, 0);
             sign.Text[0] = "E9";
-            if (!Numbers.Put(sign, default, true, false) || sign.Text[0] != "E9" || sign.Text[7] != "C4" || sign.Link[7] != 0) return "손으로 적은 칸 " + sign.Text[0] + sign.Text[7];
+            if (!Numbers.Put(sign, default, true, false) || sign.Text[0] != "E9" || sign.Text[7] != "" || sign.Text[8] != "" || sign.Link[7] != 0) return "손으로 적은 칸 " + sign.Text[0] + sign.Text[7];
             if (!Numbers.Put(sign, both, false, true) || sign.Text[0] != "E2") return "단추로 채우기";
-            if (Numbers.Put(sign, default, false, false) || sign.Text[0] != "E2") return "놓은 판을 보기 글로 되돌림";
+            if (Numbers.Put(sign, default, false, false) || sign.Text[0] != "E2") return "놓은 판을 비움";
+            if (!Numbers.Put(sign, default, true, false) || Numbers.Put(sign, default, true, false) || !Numbers.Put(sign, both, true, false) || sign.Text[7] != "E1") return "비운 뒤 다시 채우기";
             var other2 = Sign.New(Kind.JpGantry);
-            if (Numbers.Put(other2, new Numbers.Found { Through = road }, true, false) || string.Join("|", other2.Text) != first) return "맞지 않는 노선을 넣음";
+            if (Numbers.Put(other2, new Numbers.Found { Through = road }, true, false) || string.Join("", other2.Text) != "") return "맞지 않는 노선을 넣음";
             // 앞길 정체: 1 의 가운데에서 보면 300m 뒤 2 가 막힘, 3 까지 이어지면 길이가 늘어남
             bool Jam2(ushort s, bool end) => s == 2 && end;
             if (!w.Queue(1, 2, 300f, 5000f, Jam2, out float far, out float long_, out ushort where) || far != 300f || long_ != 400f || where != 2) return "앞쪽 정체 " + far + " " + long_;
@@ -243,7 +243,62 @@ namespace RoadManager.Roads
             if (bad != null) return "갈림목 " + bad;
             full = true;
             if ((bad = Is(3, Judge.Meets.Rest)) != null) return "건물이 붙은 샛길 " + bad;
-            return j.Look(5) || j.Look(20) ? "합쳐지는 곳을 갈림목으로 봄" : null;
+            if (j.Look(5) || j.Look(20)) return "합쳐지는 곳을 갈림목으로 봄";
+            // 앞쪽 지명: 나들목 2(가람) · 휴게소 4 · 분기점 6(나루), 다른 고속도로 33 에서 다시 갈라지는 나들목(다솜)
+            At(34, 3500f, -2000f); At(35, 3700f, -2000f);
+            ushort after = Seg(33, 34, 1, 3, true); Seg(33, 35, 1, 1, true);
+            var walk = new Walk(nodes, segs, i => ways[i], i => lanes[i], i => fast[i]);
+            Place P(int id, PlaceKind k, string name, int node) => new() { Id = id, Kind = k, Name = name, At = nodes[node].m_position };
+            Place ic = P(1, PlaceKind.Ic, "가람", 2), pa = P(2, PlaceKind.Pa, "쉼터", 4), jct = P(3, PlaceKind.Jct, "나루", 6), far = P(4, PlaceKind.Ic, "다솜", 33);
+            Place Of(ushort n) => n == 2 ? ic : n == 4 ? pa : n == 6 ? jct : n == 33 ? far : null;
+            var ahead = Towns.Ahead(walk, Of, 1, 2, 3);
+            if (ahead.Count != 2 || ahead[0].Place != ic || ahead[1].Place != jct || ahead[1].Node != 6) return "앞쪽 분기점 · 나들목 " + ahead.Count;
+            var got = default(Numbers.Found);
+            Numbers.Name(ref got, walk, Of, 1, 2);
+            if (got.Place != ic || got.ExitTo?.Name != "가람" || got.ThroughTo?.Name != "나루" || !got.RightExit || got.RightTo != got.ExitTo) return "나들목의 지명 " + got.ExitTo?.Name + " " + got.ThroughTo?.Name;
+            var sign = Sign.New(Kind.KrGantry);
+            if (!Numbers.Put(sign, got, true, false) || sign.Text[3] != "나루" || sign.Text[4] != "Naru" || sign.Text[6] != "가람" || sign.Text[9] != "가람" || Numbers.Put(sign, got, true, false)) return "판의 지명 " + string.Join("|", sign.Text);
+            sign.Text[3] = "손글씨";
+            Numbers.Untie(sign, 3);
+            if (Numbers.Put(sign, got, false, false) || sign.Text[3] != "손글씨" || !Numbers.Put(sign, got, false, true) || sign.Text[3] != "나루") return "손으로 적은 지명";
+            ushort into = segs[nodes[6].m_segment0].m_endNode == 6 ? nodes[6].m_segment0 : nodes[6].m_segment1;
+            got = default;
+            Numbers.Name(ref got, walk, Of, into, 6);
+            if (got.ExitTo?.Name != "다솜" || got.ThroughTo != null) return "분기점의 지명 " + got.ExitTo?.Name + " " + got.ThroughTo?.Name;
+            var fork = Sign.New(Kind.JpAhead);
+            Numbers.Put(fork, got, true, false);
+            if (fork.Text[8] != "" || fork.Text[10] != "다솜" || fork.Text[12] != "나루JCT.") return "일본 예고의 지명 " + string.Join("|", fork.Text);
+            // 이정표: 줄마다 채우고, 손으로 고친 줄은 두고, 다시 채우면 그대로
+            foreach (var kind in new[] { Kind.KrMiles, Kind.JpMiles })
+            {
+                var miles = Sign.New(kind);
+                int name = kind == Kind.KrMiles ? 0 : 1, size = kind == Kind.KrMiles ? 3 : 4;
+                if (!Numbers.Rows(miles, ahead, walk.Pos, true, false) || miles.Text[name] != "가람" || !miles.Text[size + name].StartsWith("나루") || miles.To[2].Set || miles.To[1].At != nodes[6].m_position || Numbers.Rows(miles, ahead, walk.Pos, true, false)) return "이정표 채우기 " + string.Join("|", miles.Text);
+                miles.Text[name] = "손글씨";
+                Numbers.Untie(miles, name + 1);
+                if (Numbers.Rows(miles, ahead, walk.Pos, false, false) || miles.Text[name] != "손글씨") return "손으로 고친 이정표 줄";
+                if (!Numbers.Rows(miles, new List<Towns.Stop>(), walk.Pos, true, false) || miles.Text[name] != "손글씨" || miles.To[1].Set || miles.Text[size + name] != "") return "이정표 비우기";
+            }
+            // 번호: 기점부터 차례로, 손으로 적은 번호는 두고, 휴게소는 뺌
+            Step S(int seg) => new() { Seg = (ushort)seg, ToEnd = true };
+            var steps = new List<Step>();
+            for (ushort n = 1, s; n < 9 && (s = walk.Next(n, 0)) != 0; n++) steps.Add(S(s));
+            var road = new Line { Kind = LineKind.Highway, There = new Path { Steps = steps.ToArray() } };
+            var other = Towns.Count(walk, Of, new[] { road });
+            if (steps.Count < 6 || other.Count != 2 || ic.No != "1" || jct.No != "2" || pa.No != "" || Towns.Count(walk, Of, new[] { road }).Count != 0) return "번호 붙이기 " + steps.Count + " " + ic.No + " " + jct.No;
+            ic.Edited = true; ic.No = "15"; jct.No = "";
+            Towns.Count(walk, Of, new[] { road });
+            if (ic.No != "15" || jct.No != "2") return "손으로 적은 번호 " + ic.No + " " + jct.No;
+            // 구역: 지금 있는 구역이 아닌 다음 구역
+            var town = Towns.District(walk, p => p.x < 1200f ? "가" : p.x < 2200f ? "" : "나", 1, 1);
+            if (town?.Name != "나" || after == 0) return "다음 구역 " + town?.Name;
+            // 저절로 채울 칸이 묶음끼리 겹치지 않음
+            foreach (Kind k in Enum.GetValues(typeof(Kind)))
+            {
+                var blank = Sign.New(k);
+                if (blank.Auto != Numbers.Empty(blank)) return "빈 칸 " + k + " " + blank.Auto + " " + Numbers.Empty(blank);
+            }
+            return null;
         }
 
         /// <summary>묶기 · 다시 찾아도 이름이 남기 · 저장 왕복 · 안내판에 넣기.</summary>
@@ -278,11 +333,13 @@ namespace RoadManager.Roads
                     foreach (int i in new[] { no, name, roman })
                         if (i >= d.Length || i >= 0 && Links.Slot(d, i) > 0) return "번호 · 이름 칸 " + k + " " + i;
                 }
+                var called = new Place { Kind = PlaceKind.Jct, Name = "오사카분기점" };
+                if (called.Called(true) != "오사카분기점" || Reading.Japanese(called.Called(false)) != "大阪JCT." || called.Read(false) != "Osaka") return "분기점의 일본어 이름 " + Reading.Japanese(called.Called(false));
                 var sign = Sign.New(Kind.KrGantry);
-                string first = string.Join("|", sign.Text);
                 if (!Places.Put(sign, ic, true, false) || sign.Text[5] != "7" || sign.Text[6] != "가람" || sign.Place != ic.Id || Places.Put(sign, ic, true, false)) return "판에 이름 넣기";
-                if (Places.Put(sign, null, false, false) || !Places.Put(sign, null, true, false) || string.Join("|", sign.Text) != first || sign.Place != 0) return "보기 글로 되돌리기";
+                if (Places.Put(sign, null, false, false) || !Places.Put(sign, null, true, false) || string.Join("", sign.Text) != "" || sign.Place != 0 || Places.Put(sign, null, true, false)) return "이름 비우기";
                 sign.Text[6] = "손글씨";
+                Places.Untie(sign, 6);
                 if (Places.Put(sign, ic, true, false) || !Places.Put(sign, ic, false, true)) return "손으로 적은 이름";
                 Places.Untie(sign, 6);
                 return sign.Place != 0 || Places.Put(sign, jct, true, false) ? "고친 이름 끊기" : null;
@@ -300,7 +357,7 @@ namespace RoadManager.Roads
         {
             foreach (var set in new[] { Kind.KrExitSet, Kind.JpExitSet, Kind.KrGateSet, Kind.JpGateSet })
             {
-                var form = Sign.New(set);
+                var form = Sign.New(set, true);
                 var from = Faces.Defs(set);
                 for (int i = 0; i < from.Length; i++)
                     if (Links.Slot(from, i) > 0) form.Link[i] = 100 + i;
@@ -330,7 +387,7 @@ namespace RoadManager.Roads
 
         static string Link()
         {
-            var s = Sign.New(Kind.JpAhead);
+            var s = Sign.New(Kind.JpAhead, true);
             var l = new Line { Id = 5, Japan = true, Kind = LineKind.Highway, No = "E9", Name = "南道", Roman = "MINAMI EXP" };
             var d = Faces.Defs(s.Kind);
             if (Links.Slot(d, 2) != 3 || Links.Slot(d, 5) != 3 || Links.Slot(d, 0) != 0 || Links.Slot(Faces.Defs(Kind.KrGuide), 2) != 2 || Links.Slot(Faces.Defs(Kind.JpMiles), 0) != 0) return "노선 칸";
@@ -341,9 +398,14 @@ namespace RoadManager.Roads
             // 앞 판의 저장(고가 받침 · 거리 켜기 · 한 벌 · 연결이 없던 때)도 읽힘
             var ms = new System.IO.MemoryStream();
             s.Write(new System.IO.BinaryWriter(ms));
-            foreach (int cut in new[] { 4, 12, 13, 32, 38 })
+            const int All = 1 | 1 << 2 | 1 << 8 | 1 << 10 | 1 << 12; // 지명 셋 · 곧은 도로 · 분기점 이름
+            // 손댄 칸을 적지 않던 저장: 보기 글이 남은 칸만 저절로 채울 칸(노선에 이은 5번 칸은 아님)
+            if (got.Auto != s.Auto || s.Auto != All) return "저절로 채울 칸 " + got.Auto;
+            foreach (int cut in new[] { 0, 4, 12, 13, 32, 38 })
             {
-                var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - cut)));
+                var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - 20 - cut)));
+                if (cut < 38 && old.Auto != All) return "옛 저장의 저절로 채울 칸 " + old.Auto;
+                if (cut == 0) continue;
                 if (old.Set != 0 || old.Goal.Set || old.Text[6] != "南道" || old.Link[5] != (cut < 38 ? 5 : 0)) return "앞 판 안내판 저장 " + cut;
             }
             Links.Untie(got, 8);

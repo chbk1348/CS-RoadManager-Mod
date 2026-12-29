@@ -89,7 +89,7 @@ namespace RoadManager.Signs
         {
             var s = tool.Draft;
             if (!Draw.Repaint || s == null || !tool.Placed || !Faces.Led(s.Kind) || s.Now.Length <= 0f) return;
-            MapLabel.Put(Camera.main, s.At + Vector3.up * 11f, "전광판", "정체까지 " + Far(s.Now.Far));
+            MapLabel.Put(Camera.main, s.Spot + Vector3.up * 11f, "전광판", "정체까지 " + Far(s.Now.Far));
         }
     }
 }

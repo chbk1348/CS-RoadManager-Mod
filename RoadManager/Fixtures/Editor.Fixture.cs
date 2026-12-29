@@ -179,7 +179,7 @@ namespace RoadManager.Signs
             if (trace != null)
             {
                 Strokes(cam, trace.Runs, w);
-                CSModernUX.Marks.Disc(cam, Pal.MapArea, trace.Runs.Length > 0 ? trace.Runs[0][0] : trace.Mid, CSModernUX.Marks.Tier.M);
+                CSModernUX.Marks.Disc(cam, Pal.MapHandle, trace.Runs.Length > 0 ? trace.Runs[0][0] : trace.Mid, CSModernUX.Marks.Tier.M);
                 if (trace.Runs.Length > 0)
                 {
                     var last = trace.Runs[trace.Runs.Length - 1];

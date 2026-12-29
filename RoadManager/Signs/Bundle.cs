@@ -191,7 +191,7 @@ namespace RoadManager.Signs
             site.Why = Nose(w, node, through, exit, 3f, out var at, out float yaw, out float road, out float shelf);
             if (site.Why != null) return;
             foreach (var o in SignSave.All)
-                if (SignTool.Flat(o.At, at) < 3f && Mathf.Abs(o.At.y - at.y) < 6f) { site.Why = "표지판과 겹쳐요"; return; }
+                if (SignTool.Flat(o.Spot, at) < 3f && Mathf.Abs(o.Spot.y - at.y) < 6f) { site.Why = "표지판과 겹쳐요"; return; }
             site.Sign = Sign.New(Kind.KrOut);
             site.Sign.At = at;
             site.Sign.Yaw = yaw;
@@ -319,6 +319,7 @@ namespace RoadManager.Signs
             var defs = Faces.Defs(s.Kind);
             var from = Faces.Defs(form.Kind);
             s.Place = Places.Has(s.Kind) ? form.Place : 0;
+            s.Auto = 0; // 비운 칸도 이 틀에서 정한 것
             for (int i = 0; i < defs.Length; i++)
             {
                 int k = site.Map[i];

@@ -15,7 +15,8 @@ namespace RoadManager.Signs
 
         /// <summary>고치는 중인 곳 · 지도에서 새로 찍는 중.</summary>
         static Place place;
-        static bool adding;
+        static bool adding, placeAimed;
+        static Vector3 placeAt;
 
         internal static bool OnPlaces => Open && pane == Pane.Places;
 
@@ -42,9 +43,16 @@ namespace RoadManager.Signs
             return n;
         }
 
+        internal static void PlaceOverlay(RenderManager.CameraInfo cam)
+        {
+            if (adding && placeAimed) CSModernUX.Marks.Ring(cam, Pal.MapArea, placeAt, CSModernUX.Marks.Tier.L);
+        }
+
         /// <summary>도구에서 프레임마다: 찍는 중이면 그 길에 새로 두고, 아니면 가까운 곳을 고름.</summary>
         internal static void AimPlace(ushort seg, Vector3 hit, bool click)
         {
+            placeAimed = adding && seg != 0;
+            placeAt = hit;
             if (!click) return;
             GUIUtility.keyboardControl = 0;
             if (!adding)
@@ -76,6 +84,25 @@ namespace RoadManager.Signs
             if (!Draw.Repaint || cam == null) return;
             foreach (var p in Places.All)
                 if (p.Kind != PlaceKind.Not || p == place) MapLabel.Put(cam, p.At, p.Title, PlaceShort[(int)p.Kind], p == place ? MapLabel.State.Hot : MapLabel.State.Plain);
+        }
+
+        /// <summary>평소 지도의 분기점 · 나들목 이름표. 가까운 것이 겹치면 분기점이 먼저.</summary>
+        static void PlaceMarks()
+        {
+            var cam = Camera.main;
+            if (!Draw.Repaint || cam == null) return;
+            for (var kind = PlaceKind.Jct; kind <= PlaceKind.Ic; kind++)
+                foreach (var p in Places.All)
+                {
+                    if (p.Kind != kind || p.Lost) continue;
+                    var s = cam.WorldToScreenPoint(p.At);
+                    if (s.z <= 0f || !Open && Draw.IsOccludedByGame(s)) continue;
+                    string sub = p.Tag.Length > 0 ? p.Tag : null;
+                    var r = MapLabel.At(new Vector2(s.x, Screen.height - s.y) / Draw.S, PlaceShort[(int)kind], sub);
+                    if (r.xMax < 0f || r.x > Draw.Width || r.yMax < 0f || r.y > Draw.Height || Crowded(r)) continue;
+                    placed.Add(r);
+                    MapLabel.Paint(r, PlaceShort[(int)kind], sub);
+                }
         }
 
         static void PlaceBody(float w)
@@ -111,6 +138,11 @@ namespace RoadManager.Signs
                     cam.m_targetSize = 900f;
                 }
             Line(w);
+            if (SwitchRow(w, "평소에도 지도에 분기점 · 나들목 보이기", Setting.Current.PlaceMarks))
+            {
+                Setting.Current.PlaceMarks = !Setting.Current.PlaceMarks;
+                Setting.Save();
+            }
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), adding ? "찍기 그만두기" : "직접 찍기", Tone.Neutral, default, default)) adding = !adding;
             fy += Ux.BtnH;
         }
@@ -134,12 +166,12 @@ namespace RoadManager.Signs
             if (no != p.No || name != p.Name || roman != p.Roman)
             {
                 p.No = no;
+                p.Roman = Reading.Follow(p.Name, name, roman, Setting.Current.Korean);
                 p.Name = name;
-                p.Roman = roman;
                 p.Edited = true;
                 Told(p);
             }
-            if (p.Kind is PlaceKind.Jct or PlaceKind.Sa or PlaceKind.Pa && p.Name.Trim().Length > 0) Small(w, $"안내판에는 '{p.Called(true)}', 일본형에는 '{p.Called(false)}'로 적혀요.");
+            if (p.Kind is PlaceKind.Jct or PlaceKind.Sa or PlaceKind.Pa && p.Name.Trim().Length > 0) Small(w, $"안내판에는 '{p.Called(true)}', 일본형에는 '{Reading.Japanese(p.Called(false))}'로 적혀요.");
             Measured(w, "이어진 안내판", Places.Count(p) + "개");
             if (!p.Added && !p.Lost) return;
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "지우기", Tone.Danger, default, default, IcDel))
