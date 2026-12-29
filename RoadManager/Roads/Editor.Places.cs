@@ -1,0 +1,166 @@
+using System;
+using CSModernUX;
+using RoadManager.Roads;
+using UnityEngine;
+using Ux = CSModernUX.CSModernDesign;
+
+namespace RoadManager.Signs
+{
+    /// <summary>분기점 · 나들목 화면: 저절로 찾은 곳의 목록, 번호와 이름 적기, 종류 고치기, 직접 찍기.</summary>
+    internal static partial class Editor
+    {
+        const string IcPlace = "M12 21V11M12 11L6 5M12 11l6-6M6 9V5h4M14 5h4v4";
+
+        static readonly string[] PlaceNames = { "분기점(JCT)", "나들목(IC)", "휴게소(SA)", "주차 구역(PA)", "요금소", "아님(숨김)" }, PlaceShort = { "JCT", "IC", "SA", "PA", "요금소", "숨김" };
+
+        /// <summary>고치는 중인 곳 · 지도에서 새로 찍는 중.</summary>
+        static Place place;
+        static bool adding;
+
+        internal static bool OnPlaces => Open && pane == Pane.Places;
+
+        static void LeavePlaces()
+        {
+            place = null;
+            adding = false;
+        }
+
+        static bool PlaceBack()
+        {
+            if (!OnPlaces || !adding && place == null) return false;
+            if (adding) adding = false;
+            else place = null;
+            GUIUtility.keyboardControl = 0;
+            return true;
+        }
+
+        static int Placed()
+        {
+            int n = 0;
+            foreach (var p in Places.All)
+                if (p.Kind != PlaceKind.Not) n++;
+            return n;
+        }
+
+        /// <summary>도구에서 프레임마다: 찍는 중이면 그 길에 새로 두고, 아니면 가까운 곳을 고름.</summary>
+        internal static void AimPlace(ushort seg, Vector3 hit, bool click)
+        {
+            if (!click) return;
+            GUIUtility.keyboardControl = 0;
+            if (!adding)
+            {
+                place = Places.Near(hit, 500f) ?? place;
+                return;
+            }
+            if (seg == 0)
+            {
+                Toast.Show("길에서 멀어요", ToastKind.Info);
+                return;
+            }
+            adding = false;
+            var made = new Place { Id = Places.Next++, Kind = PlaceKind.Ic, Judged = PlaceKind.Ic, Fixed = true, Added = true, At = hit };
+            Swap(all => all.Add(made));
+            place = made;
+        }
+
+        static void Swap(Action<System.Collections.Generic.List<Place>> change)
+        {
+            var all = new System.Collections.Generic.List<Place>(Places.All);
+            change(all);
+            Places.All = all.ToArray();
+        }
+
+        static void PlaceLabels()
+        {
+            var cam = Camera.main;
+            if (!Draw.Repaint || cam == null) return;
+            foreach (var p in Places.All)
+                if (p.Kind != PlaceKind.Not || p == place) MapLabel.Put(cam, p.At, p.Title, PlaceShort[(int)p.Kind], p == place ? MapLabel.State.Hot : MapLabel.State.Plain);
+        }
+
+        static void PlaceBody(float w)
+        {
+            if (place != null && Array.IndexOf(Places.All, place) < 0) place = null; // 다시 훑으며 없어짐
+            if (place != null) PlaceForm(place, w);
+            else PlaceList(w);
+        }
+
+        static void PlaceList(float w)
+        {
+            var all = Places.All;
+            Note(w, adding ? "지도에서 길을 누르세요." : !Places.Ready ? "고속도로를 훑는 중이에요." : all.Length == 0 ? "고속도로가 갈라지는 곳을 못 찾았어요." : "고르면 번호와 이름을 적을 수 있어요.");
+            for (var kind = PlaceKind.Jct; kind <= PlaceKind.Not; kind++)
+                foreach (var p in all)
+                {
+                    if (p.Kind != kind) continue;
+                    var r = new Rect(Pad - Gap, fy, w + Gap * 2f, Ux.Step56);
+                    fy += r.height;
+                    if (Draw.Repaint)
+                    {
+                        if (Draw.Hover(r)) Draw.Round(r, Pal.GroundRaised, Ux.RadiusCtrl);
+                        Draw.TextFit(new Rect(Pad, r.y + Gap, w, Ux.LineBody), p.Title, Ux.FontBody, p.Named ? Pal.InkTxt : Pal.InkSub);
+                        Draw.TextFit(new Rect(Pad, r.y + Gap + Ux.LineBody, w, Ux.LineCaption), AboutPlace(p), Ux.FontCaption, Pal.InkSub);
+                    }
+                    if (!Draw.Button(r)) continue;
+                    place = p;
+                    GUIUtility.keyboardControl = 0;
+                    var cam = ToolsModifierControl.cameraController;
+                    if (cam == null) continue;
+                    cam.ClearTarget();
+                    cam.m_targetPosition = p.At;
+                    cam.m_targetSize = 900f;
+                }
+            Line(w);
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), adding ? "찍기 그만두기" : "직접 찍기", Tone.Neutral, default, default)) adding = !adding;
+            fy += Ux.BtnH;
+        }
+
+        static string AboutPlace(Place p) => PlaceNames[(int)p.Kind] + (p.Added ? " · 직접 찍음" : p.Lost ? " · 길에서 못 찾음" : p.Fixed ? " · 직접 고침" : "");
+
+        static void PlaceForm(Place p, float w)
+        {
+            Note(w, "적은 것은 안내판과 이정표에 들어가요.");
+            Select.In(Labelled("종류", w), PlaceNames[(int)p.Kind], null, PlaceNames, null, (int)p.Kind, k =>
+            {
+                p.Kind = (PlaceKind)k;
+                p.Fixed = p.Added || p.Kind != p.Judged;
+                Told(p);
+            });
+            if (p.Fixed && !p.Added) Small(w, $"길로 본 판정은 {PlaceNames[(int)p.Judged]}이에요.");
+            const float NoW = 64f;
+            float half = Mathf.Floor((w - NoW - Gap * 2f) * 0.5f);
+            string no = LineField(new Rect(Pad, fy, NoW, FieldH), p.No, 4, "번호", "rmPlaceNo"), name = LineField(new Rect(Pad + NoW + Gap, fy, half, FieldH), p.Name, 20, "이름", "rmPlaceName"), roman = LineField(new Rect(Pad + NoW + Gap * 2f + half, fy, half, FieldH), p.Roman, 32, "로마자", "rmPlaceRoman");
+            fy += FieldH + Gap;
+            if (no != p.No || name != p.Name || roman != p.Roman)
+            {
+                p.No = no;
+                p.Name = name;
+                p.Roman = roman;
+                p.Edited = true;
+                Told(p);
+            }
+            if (p.Kind is PlaceKind.Jct or PlaceKind.Sa or PlaceKind.Pa && p.Name.Trim().Length > 0) Small(w, $"안내판에는 '{p.Called(true)}', 일본형에는 '{p.Called(false)}'로 적혀요.");
+            Measured(w, "이어진 안내판", Places.Count(p) + "개");
+            if (!p.Added && !p.Lost) return;
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "지우기", Tone.Danger, default, default, IcDel))
+            {
+                Swap(all => all.Remove(p));
+                place = null;
+                Toast.Show("분기점 · 나들목을 지웠어요", ToastKind.Info, "되돌리기", null, () => Swap(all => all.Add(p)));
+            }
+            fy += Ux.BtnH;
+        }
+
+        /// <summary>마지막으로 고친 때(글을 다 적은 뒤 한 번만 모든 판을 훑음).</summary>
+        static float toldAt = -1f;
+
+        /// <summary>고친 것을 이어진 판과 적는 중인 틀에 바로.</summary>
+        static void Told(Place p)
+        {
+            Places.Refresh(p);
+            foreach (var f in forms)
+                if (f != null && f.Place == p.Id) Numbers.Put(f, new Numbers.Found { Place = p }, false, false);
+            toldAt = Time.realtimeSinceStartup;
+        }
+    }
+}

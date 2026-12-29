@@ -225,7 +225,7 @@ namespace RoadManager.Signs
         internal static bool Fill(Sign s, ushort seg, Vector3 at, bool toEnd)
         {
             bool all = true;
-            if (s.Goal.Set && (Faces.Exit(s.Kind) || s.Ahead))
+            if (s.Goal.Set && (Faces.Exit(s.Kind) || Faces.Stop(s.Kind) || s.Ahead))
             {
                 float d = To(s.Goal.At)?.From(seg, Along(seg, at), toEnd) ?? 0f;
                 // 갈라지는 곳 바로 앞의 판에는 거리를 안 적음(출구점)
@@ -246,7 +246,7 @@ namespace RoadManager.Signs
         internal static void Again(Sign s)
         {
             // 지금 거리가 0 이어도(길이 끊긴 동안 잼) 거리를 적는 종류면 다시 잼
-            if ((s.To.Length > 0 || s.Ahead || Faces.Exit(s.Kind) || s.Kind == Kind.KrGuide) && !jobs.Contains(s)) jobs.Add(s);
+            if ((s.To.Length > 0 || s.Ahead || Faces.Exit(s.Kind) || Faces.Stop(s.Kind) || s.Kind == Kind.KrGuide) && !jobs.Contains(s)) jobs.Add(s);
         }
 
         /// <summary>모두 다시 잼: 도구를 열 때 · 도로가 바뀌었을 때.</summary>

@@ -19,6 +19,17 @@ namespace RoadManager.Roads
             Write(s, i, l);
         }
 
+        /// <summary>저절로 이음(손으로 고치면 Untie 가 표시를 지움). 글이나 연결이 바뀌면 true.</summary>
+        internal static bool Follow(Sign s, int i, Line l)
+        {
+            int size = Slot(Faces.Defs(s.Kind), i);
+            string was = s.Text[i] + "\n" + s.Text[i + 1] + "\n" + (size > 2 ? s.Text[i + 2] : "");
+            bool same = s.Link[i] == l.Id;
+            Tie(s, i, l);
+            s.Auto |= 1 << i;
+            return !same || was != s.Text[i] + "\n" + s.Text[i + 1] + "\n" + (size > 2 ? s.Text[i + 2] : "");
+        }
+
         static void Write(Sign s, int i, Line l)
         {
             if (Slot(Faces.Defs(s.Kind), i) == 3)
@@ -37,7 +48,11 @@ namespace RoadManager.Roads
         {
             var d = Faces.Defs(s.Kind);
             for (int i = field; i >= 0 && i > field - 3; i--)
-                if (Slot(d, i) > field - i) s.Link[i] = 0;
+                if (Slot(d, i) > field - i)
+                {
+                    s.Link[i] = 0;
+                    s.Auto &= ~(1 << i);
+                }
         }
 
         /// <summary>노선을 고친 뒤 이어진 판들을 다시 적음. 맞지 않게 된 것(나라 · 종류가 바뀜)은 끊음.</summary>

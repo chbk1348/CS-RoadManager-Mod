@@ -1,0 +1,628 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using ColossalFramework;
+using CSModernUX;
+using ICities;
+using RoadManager.Signs;
+using UnityEngine;
+
+namespace RoadManager.Roads
+{
+    /// <summary>고속도로에 붙은 곳의 종류. 세이브에 번호로 남으므로 차례를 바꾸지 않음. Not = 손으로 '아님'으로 둔 것.</summary>
+    internal enum PlaceKind { Jct, Ic, Sa, Pa, Toll, Not }
+
+    /// <summary>분기점 · 나들목 · 휴게소 · 요금소 하나: 저절로 찾은 자리에 번호와 이름을 적어 안내판이 끌어다 씀.</summary>
+    internal sealed class Place
+    {
+        public int Id;
+        public PlaceKind Kind;
+        /// <summary>종류를 손으로 정함(다시 판정해도 안 바뀜) · 손으로 찍음(길에서 못 찾아도 남음).</summary>
+        public bool Fixed, Added;
+        /// <summary>글을 손으로 적음(처음 넣은 구역 이름 그대로면 false).</summary>
+        public bool Edited;
+        public string No = "", Name = "", Roman = "";
+        public Vector3 At;
+
+        // 찾은 것(저장하지 않음)
+        public PlaceKind Judged;
+        public bool Lost;
+
+        public bool Named => No.Trim().Length + Name.Trim().Length > 0;
+
+        /// <summary>안내판에 적는 이름: 분기점은 뒷말을 붙이고(적었으면 그대로), 나들목은 이름만.</summary>
+        public string Called(bool korean)
+        {
+            string n = Name.Trim();
+            if (n.Length == 0) return "";
+            if (Kind == PlaceKind.Jct) return korean ? n.EndsWith("분기점") ? n : n + "분기점" : n.EndsWith("JCT") || n.EndsWith("JCT.") ? n : n + "JCT.";
+            if (Kind is PlaceKind.Sa or PlaceKind.Pa) return korean ? n.EndsWith("휴게소") ? n : n + "휴게소" : n.EndsWith("A") ? n : n + (Kind == PlaceKind.Sa ? "SA" : "PA");
+            return n;
+        }
+
+        public string Title => Named ? (No.Trim() + " " + Name.Trim()).Trim() : "이름 없음";
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(Id);
+            w.Write((byte)Kind);
+            w.Write(Fixed);
+            w.Write(Added);
+            w.Write(Edited);
+            w.Write(No); w.Write(Name); w.Write(Roman);
+            w.Write(At.x); w.Write(At.y); w.Write(At.z);
+        }
+
+        public static Place Read(BinaryReader r)
+        {
+            var p = new Place { Id = r.ReadInt32(), Kind = (PlaceKind)r.ReadByte(), Fixed = r.ReadBoolean(), Added = r.ReadBoolean(), Edited = r.ReadBoolean(), No = r.ReadString(), Name = r.ReadString(), Roman = r.ReadString(), At = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) };
+            float sum = p.At.x + p.At.y + p.At.z;
+            if (p.Kind > PlaceKind.Not || float.IsNaN(sum) || float.IsInfinity(sum)) throw new InvalidDataException("분기점 자료가 이상함");
+            p.Judged = p.Kind;
+            return p;
+        }
+    }
+
+    /// <summary>한 갈림목이나 요금소를 판정한 것.</summary>
+    internal sealed class Gore
+    {
+        public ushort Node;
+        public PlaceKind Kind;
+        public Vector3 At;
+        public ushort[] Ramps = new ushort[0];
+    }
+
+    /// <summary>
+    /// 갈림목을 모두 훑어 분기점 · 나들목 · 휴게소를 가리고, 요금소 건물을 더해 가까운 것끼리 묶음. 메인 스레드 전용.
+    /// 글을 손으로 적은 것과 손으로 고친 것은 길을 못 찾아도 남김.
+    /// </summary>
+    internal static class Places
+    {
+        /// <summary>같은 곳으로 묶는 거리(m): 분기점 · 나들목 / 휴게소 · 요금소. 다시 찾은 것을 앞의 것과 잇는 거리.</summary>
+        const float Together = 700f, Close = 350f, Same = 600f;
+
+        /// <summary>배열째 바꿔 끼움.</summary>
+        internal static volatile Place[] All = new Place[0];
+        internal static int Next = 1;
+        /// <summary>한 바퀴를 다 훑은 적이 있음.</summary>
+        internal static bool Ready;
+
+        static readonly Dictionary<ushort, int> of = new();
+        static readonly List<Gore> gores = new();
+        /// <summary>요금소 건물의 자리와 그것이 든 곳.</summary>
+        static readonly List<KeyValuePair<Vector3, int>> booths = new();
+        static Judge judge;
+        static int scan = -1;
+        static HashSet<ushort> rest;
+
+        internal static void Clear()
+        {
+            All = new Place[0];
+            Next = 1;
+            Ready = false;
+            of.Clear();
+            booths.Clear();
+            gores.Clear();
+            judge = null;
+            scan = -1;
+            rest = null;
+        }
+
+        /// <summary>자가 검사 뒤: 갈림목 표를 비움(다시 훑으며 채움).</summary>
+        internal static void Forget()
+        {
+            of.Clear();
+            booths.Clear();
+        }
+
+        internal static Place Find(int id)
+        {
+            foreach (var p in All)
+                if (p.Id == id) return p;
+            return null;
+        }
+
+        /// <summary>이 갈림목이 든 곳(없으면 null).</summary>
+        internal static Place Of(ushort node) => of.TryGetValue(node, out int id) ? Shown(Find(id)) : null;
+
+        static Place Shown(Place p) => p == null || p.Kind == PlaceKind.Not ? null : p;
+
+        /// <summary>가까운 곳(only = 이 종류만).</summary>
+        internal static Place Near(Vector3 at, float reach, PlaceKind? only = null)
+        {
+            Place best = null;
+            foreach (var p in All)
+            {
+                float d = SignTool.Flat(p.At, at);
+                if (d >= reach || p.Kind == PlaceKind.Not || only != null && p.Kind != only) continue;
+                reach = d;
+                best = p;
+            }
+            return best;
+        }
+
+        // ---------------- 훑기
+
+        /// <summary>도로가 바뀜: 처음부터 다시 훑음.</summary>
+        internal static void Again()
+        {
+            gores.Clear();
+            rest = null;
+            scan = 0;
+        }
+
+        internal static void Tick()
+        {
+            if (scan < 0) return;
+            try
+            {
+                var net = Singleton<NetManager>.instance;
+                var nodes = net.m_nodes.m_buffer;
+                if (scan == 0)
+                {
+                    judge = new Judge(Bundle.Roads(), s => Route.Ways(s) != 0, Served);
+                    rest = Lots.Rest();
+                }
+                // 프레임마다 교차로 4,000칸, 판정은 하나까지
+                for (int end = Mathf.Min(nodes.Length, scan + 4000); scan < end;)
+                {
+                    ushort id = (ushort)scan++;
+                    if ((nodes[id].m_flags & NetNode.Flags.Created) == 0 || !Forked(ref nodes[id]) || !judge.Look(id)) continue;
+                    Add(id, nodes[id].m_position);
+                    return;
+                }
+                if (scan < nodes.Length) return;
+                scan = -1;
+                Tolls();
+                Match(Group(gores));
+                gores.Clear();
+                Ready = true;
+                Numbers.Sync();
+            }
+            catch (Exception e)
+            {
+                scan = -1;
+                gores.Clear();
+                CSModernLog.Exception(e, "분기점 · 나들목 찾기 · 앞서 찾은 것을 그대로 둠");
+            }
+        }
+
+        static bool Forked(ref NetNode n)
+        {
+            int c = 0;
+            for (int k = 0; k < 8; k++)
+                if (n.GetSegment(k) != 0) c++;
+            return c > 2;
+        }
+
+        static void Add(ushort node, Vector3 at)
+        {
+            var f = judge.Found;
+            if (f == Judge.Meets.None) return;
+            var nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
+            foreach (ushort e in judge.Ends) at += nodes[e].m_position;
+            at /= judge.Ends.Count + 1;
+            var ramps = new ushort[judge.Ramps.Count];
+            judge.Ramps.CopyTo(ramps);
+            var kind = (f & Judge.Meets.Highway) != 0 ? PlaceKind.Jct : (f & Judge.Meets.Road) != 0 ? PlaceKind.Ic : PlaceKind.Pa;
+            if (kind == PlaceKind.Pa)
+                foreach (ushort s in ramps)
+                    if (rest.Contains(s)) kind = PlaceKind.Sa;
+            gores.Add(new Gore { Node = node, Kind = kind, At = at, Ramps = ramps });
+        }
+
+        /// <summary>이 연결로에 건물이나 휴게소 형식 주차장이 붙어 있음.</summary>
+        static bool Served(ushort seg)
+        {
+            if (rest.Contains(seg)) return true;
+            var mid = Singleton<NetManager>.instance.m_segments.m_buffer[seg].m_middlePosition;
+            var man = Singleton<BuildingManager>.instance;
+            int cx = Mathf.Clamp((int)(mid.x / 64f + 135f), 1, 268), cz = Mathf.Clamp((int)(mid.z / 64f + 135f), 1, 268);
+            for (int z = cz - 1; z <= cz + 1; z++)
+                for (int x = cx - 1; x <= cx + 1; x++)
+                {
+                    int guard = 0;
+                    for (ushort id = man.m_buildingGrid[z * 270 + x]; id != 0 && guard++ < 49152; id = man.m_buildings.m_buffer[id].m_nextGridBuilding)
+                        if (man.m_buildings.m_buffer[id].m_accessSegment == seg && man.m_buildings.m_buffer[id].Info?.m_buildingAI is not (null or TollBoothAI)) return true;
+                }
+            return false;
+        }
+
+        static void Tolls()
+        {
+            var man = Singleton<BuildingManager>.instance;
+            var list = man.GetServiceBuildings(ItemClass.Service.Road);
+            for (int i = 0; i < list.m_size; i++)
+            {
+                ref var b = ref man.m_buildings.m_buffer[list.m_buffer[i]];
+                if (b.Info?.m_buildingAI is TollBoothAI) gores.Add(new Gore { Kind = PlaceKind.Toll, At = b.m_position });
+            }
+        }
+
+        // ---------------- 묶기 · 잇기(게임 밖에서도 검사)
+
+        /// <summary>연결로를 함께 쓰는 갈림목과, 가까운 같은 종류를 한 곳으로. 섞이면 분기점 → 나들목 → 휴게소 차례로 앞세움.</summary>
+        internal static List<List<Gore>> Group(List<Gore> all)
+        {
+            var top = new int[all.Count];
+            for (int i = 0; i < top.Length; i++) top[i] = i;
+            int Top(int i) => top[i] == i ? i : top[i] = Top(top[i]);
+            var owner = new Dictionary<ushort, int>();
+            for (int i = 0; i < top.Length; i++)
+            {
+                foreach (ushort s in all[i].Ramps)
+                    if (owner.TryGetValue(s, out int j)) top[Top(i)] = Top(j);
+                    else owner.Add(s, i);
+                for (int j = 0; j < i; j++)
+                    if (all[i].Kind == all[j].Kind && SignTool.Flat(all[i].At, all[j].At) < (all[i].Kind is PlaceKind.Jct or PlaceKind.Ic ? Together : Close)) top[Top(i)] = Top(j);
+            }
+            var by = new Dictionary<int, List<Gore>>();
+            var groups = new List<List<Gore>>();
+            for (int i = 0; i < top.Length; i++)
+            {
+                if (!by.TryGetValue(Top(i), out var g)) groups.Add(by[Top(i)] = g = new List<Gore>());
+                g.Add(all[i]);
+            }
+            return groups;
+        }
+
+        internal static void Match(List<List<Gore>> groups)
+        {
+            var left = new List<Place>(All);
+            var made = new List<Place>();
+            of.Clear();
+            booths.Clear();
+            var fresh = new List<Place>();
+            foreach (var g in groups)
+            {
+                var kind = PlaceKind.Toll;
+                var at = Vector3.zero;
+                foreach (var one in g)
+                {
+                    at += one.At / g.Count;
+                    if (one.Kind < kind) kind = one.Kind;
+                }
+                Place was = null;
+                float min = Same;
+                foreach (var p in left)
+                {
+                    // 요금소는 나들목 곁에 있어 서로 섞이지 않게
+                    float d = SignTool.Flat(p.At, at);
+                    if (d >= min || (p.Added ? p.Kind : p.Judged) == PlaceKind.Toll != (kind == PlaceKind.Toll)) continue;
+                    min = d;
+                    was = p;
+                }
+                if (was != null) left.Remove(was);
+                else fresh.Add(was = new Place { Id = Next++, Kind = kind });
+                was.Judged = kind;
+                was.Lost = false;
+                was.At = at;
+                if (!was.Fixed) was.Kind = kind;
+                foreach (var one in g)
+                    if (one.Node != 0) of[one.Node] = was.Id;
+                    else if (one.Kind == PlaceKind.Toll) booths.Add(new KeyValuePair<Vector3, int>(one.At, was.Id));
+                made.Add(was);
+            }
+            foreach (var p in left)
+            {
+                if (!p.Added && !p.Fixed && !p.Edited) continue;
+                p.Lost = !p.Added;
+                made.Add(p);
+            }
+            All = made.ToArray();
+            foreach (var p in fresh) p.Name = Area(p);
+        }
+
+        /// <summary>처음 찾은 곳의 이름: 요금소는 곁의 나들목, 나머지는 그 자리의 구역. 없으면 빈 글.</summary>
+        static string Area(Place p)
+        {
+            if (!Singleton<DistrictManager>.exists) return "";
+            if (p.Kind == PlaceKind.Toll) return Near(p.At, 1500f, PlaceKind.Ic)?.Name ?? "";
+            var man = Singleton<DistrictManager>.instance;
+            byte d = man.GetDistrict(p.At);
+            return d == 0 ? "" : man.GetDistrictName(d) ?? "";
+        }
+
+        // ---------------- 안내판의 번호 · 이름 칸
+
+        /// <summary>이 종류의 번호 · 이름 · 로마자 칸(없으면 −1).</summary>
+        internal static void Slots(Kind k, out int no, out int name, out int roman)
+        {
+            no = name = roman = -1;
+            switch (k)
+            {
+                case Kind.KrGantry: case Kind.KrExitPole: case Kind.KrTwin: no = 5; name = 6; break;
+                case Kind.KrAhead: no = 6; name = 7; break;
+                case Kind.KrFork: no = 10; name = 11; break;
+                case Kind.KrOut: no = 0; break;
+                case Kind.JpGantry: case Kind.JpExitPole: case Kind.JpTwin: no = 12; name = 13; roman = 14; break;
+                case Kind.JpAhead: name = 12; roman = 13; break;
+                case Kind.KrRest: case Kind.JpRest: name = 0; roman = 1; break;
+                case Kind.JpEnter: no = 3; name = 4; roman = 5; break;
+                case Kind.KrExitSet: no = 0; name = 1; break;
+                case Kind.JpExitSet: case Kind.JpGateSet: no = 0; name = 1; roman = 2; break;
+                case Kind.KrGateSet: name = 0; roman = 1; break;
+            }
+        }
+
+        static int First(int no, int name) => no >= 0 ? no : name;
+
+        internal static bool Has(Kind k)
+        {
+            Slots(k, out int no, out int name, out _);
+            return First(no, name) >= 0;
+        }
+
+        /// <summary>Numbers.Put 과 같은 규칙: 보기 글과 저절로 채운 칸만, force 면 손으로 적은 칸도.</summary>
+        internal static bool Put(Sign s, Place p, bool draft, bool force)
+        {
+            Slots(s.Kind, out int no, out int name, out int roman);
+            int first = First(no, name);
+            if (first < 0) return false;
+            var d = Faces.Defs(s.Kind);
+            bool Plain(int i) => i < 0 || s.Text[i] == d[i].Default;
+            bool auto = (s.Auto >> first & 1) != 0;
+            if (!auto && !force && (s.Place != 0 || !Plain(no) || !Plain(name) || !Plain(roman))) return false;
+            if (p != null && p.Named)
+            {
+                bool other = Write(s, p) | s.Place != p.Id;
+                s.Place = p.Id;
+                s.Auto |= 1 << first;
+                return other;
+            }
+            if (!auto || !draft) return false;
+            foreach (int i in new[] { no, name, roman })
+                if (i >= 0) s.Text[i] = d[i].Default;
+            s.Place = 0;
+            s.Auto &= ~(1 << first);
+            return true;
+        }
+
+        /// <summary>휴게소 · 요금소 예고: 앞길 8km 안의 첫 휴게소나 요금소를 찾아 거리와 이름을 맞춤. 못 찾으면 대어 보는 판만 비움.</summary>
+        internal static bool Aim(Walk w, Sign s, ushort seg, ushort node, bool draft, bool force)
+        {
+            var net = Singleton<NetManager>.instance;
+            Place p = null;
+            var at = Vector3.zero;
+            float far = 0f;
+            for (int i = 0; i < 96 && seg != 0 && far < 8000f; i++)
+            {
+                if (!Faces.Rest(s.Kind)) p = Booth(seg, i == 0 ? s : null, out at);
+                else if (w.Fork(node, seg) == seg && Of(node) is { Kind: PlaceKind.Sa or PlaceKind.Pa } rest)
+                {
+                    p = rest;
+                    at = net.m_nodes.m_buffer[node].m_position;
+                }
+                if (p != null) break;
+                seg = w.Next(node, seg);
+                if (seg == 0) break;
+                node = w.Other(seg, node);
+                far += w.Length(seg);
+            }
+            bool other = false;
+            if (p != null ? !s.Goal.Set || SignTool.Flat(s.Goal.At, at) > 1f : draft && s.Goal.Set)
+            {
+                s.Goal = p != null ? new Dest { Set = true, At = at } : default;
+                s.Distance = 0;
+                other = true;
+            }
+            int was = s.Place;
+            other |= Put(s, p, draft, force);
+            if (!Faces.Rest(s.Kind) || !draft || p == null || was == s.Place) return other;
+            // 고르지 않은 시설은 SA · PA 에 맞춤
+            string sa = Faces.Defs(s.Kind)[2].Default, pa = Faces.Korean(s.Kind) ? "t" : "c";
+            if (s.Text[2] == sa || s.Text[2] == pa) s.Text[2] = p.Kind == PlaceKind.Pa ? pa : sa;
+            return true;
+        }
+
+        /// <summary>이 구간 위의 요금소(건물이나 손으로 찍은 것). from = 이 판보다 앞에 있는 것만.</summary>
+        static Place Booth(ushort seg, Sign from, out Vector3 at)
+        {
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            var go = from == null ? Vector3.zero : Quaternion.Euler(0f, from.Yaw, 0f) * Vector3.forward;
+            bool On(Vector3 p, out Vector3 q)
+            {
+                q = b[seg].GetClosestPosition(p);
+                return SignTool.Flat(q, p) < b[seg].Info.m_halfWidth + 8f && Mathf.Abs(q.y - p.y) < 8f && (from == null || Vector3.Dot(q - from.At, go) > 0f);
+            }
+            foreach (var k in booths)
+                if (On(k.Key, out at) && Find(k.Value) is { Kind: PlaceKind.Toll } p) return p;
+            foreach (var p in All)
+                if (p.Added && p.Kind == PlaceKind.Toll && On(p.At, out at)) return p;
+            at = Vector3.zero;
+            return null;
+        }
+
+        static bool Write(Sign s, Place p)
+        {
+            Slots(s.Kind, out int no, out int name, out int roman);
+            bool any = false;
+            void Set(int i, string t)
+            {
+                if (i < 0 || s.Text[i] == t) return;
+                s.Text[i] = t;
+                any = true;
+            }
+            Set(no, p.No.Trim());
+            Set(name, Faces.Rest(s.Kind) ? p.Name.Trim() : p.Called(Faces.Korean(s.Kind)));
+            Set(roman, p.Roman.Trim());
+            return any;
+        }
+
+        /// <summary>손으로 고친 칸이면 끊음.</summary>
+        internal static void Untie(Sign s, int field)
+        {
+            Slots(s.Kind, out int no, out int name, out int roman);
+            if (field != no && field != name && field != roman) return;
+            s.Place = 0;
+            s.Auto &= ~(1 << First(no, name));
+        }
+
+        /// <summary>이름이나 종류를 고친 뒤: 이어진 판에 다시 적음.</summary>
+        internal static void Refresh(Place p)
+        {
+            foreach (var s in SignSave.All)
+                if (s.Place == p.Id && Write(s, p)) World.Free(s);
+        }
+
+        internal static int Count(Place p)
+        {
+            int n = 0;
+            foreach (var s in SignSave.All)
+                if (s.Place == p.Id) n++;
+            return n;
+        }
+
+        /// <summary>이정표의 이 줄에 고른 곳의 번호와 이름을 넣음. 손으로 적은 줄은 둠.</summary>
+        internal static void Row(Sign s, int row, Place p)
+        {
+            if (!Faces.Miles(s.Kind) || p == null || p.Name.Trim().Length == 0) return;
+            bool kor = Faces.Korean(s.Kind);
+            var d = Faces.Defs(s.Kind);
+            int size = d.Length / s.To.Length, name = row * size + (kor ? 0 : 1);
+            string now = s.Text[name];
+            bool ours = now.Length == 0 || now == d[name].Default;
+            foreach (var o in All) ours |= now == o.Called(kor);
+            if (!ours) return;
+            s.Text[name] = p.Called(kor);
+            s.Text[name + 1] = p.Roman.Trim();
+            if (!kor) s.Text[name - 1] = p.No.Trim();
+        }
+    }
+
+    /// <summary>주차장 그리기 모드의 휴게소 형식 주차장. 그 모드가 없거나 모양이 다르면 빈 목록.</summary>
+    static class Lots
+    {
+        internal static HashSet<ushort> Rest()
+        {
+            var on = new HashSet<ushort>();
+            try
+            {
+                const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+                Type type = null;
+                foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+                    if (a.GetName().Name == "CS-ParkingLot-Mod") type = a.GetType("ParkingLotTool.Data.Lots");
+                if (type?.GetProperty("Snapshot", F)?.GetValue(null, null) is not Array lots) return on;
+                foreach (object lot in lots)
+                {
+                    object set = lot.GetType().GetField("Settings", F)?.GetValue(lot);
+                    if (set?.GetType().GetField("Rest", F)?.GetValue(set) is not true) continue;
+                    if (lot.GetType().GetField("Outline", F)?.GetValue(lot) is not List<Vector2> line || line.Count == 0) continue;
+                    // 주차장 둘레 80m 안의 길
+                    Vector2 mid = Vector2.zero;
+                    float reach = 0f;
+                    foreach (var p in line) mid += p / line.Count;
+                    foreach (var p in line) reach = Mathf.Max(reach, (p - mid).magnitude);
+                    Around(new Vector3(mid.x, 0f, mid.y), reach + 80f, on);
+                }
+            }
+            catch (Exception e)
+            {
+                CSModernLog.Exception(e, "주차장 그리기의 휴게소 읽기 · 휴게소를 PA 로 둠");
+            }
+            return on;
+        }
+
+        static void Around(Vector3 at, float reach, HashSet<ushort> on)
+        {
+            var net = Singleton<NetManager>.instance;
+            var b = net.m_segments.m_buffer;
+            int n = Mathf.CeilToInt(reach / 64f), cx = (int)(at.x / 64f + 135f), cz = (int)(at.z / 64f + 135f);
+            for (int z = Mathf.Max(0, cz - n); z <= Mathf.Min(269, cz + n); z++)
+                for (int x = Mathf.Max(0, cx - n); x <= Mathf.Min(269, cx + n); x++)
+                {
+                    int guard = 0;
+                    for (ushort id = net.m_segmentGrid[z * 270 + x]; id != 0 && guard++ < 36864; id = b[id].m_nextGridSegment)
+                        if (Route.Ways(id) != 0 && SignTool.Flat(b[id].m_middlePosition, at) < reach) on.Add(id);
+                }
+        }
+    }
+
+    /// <summary>세이브에 분기점 · 나들목을 넣고 꺼냄(키 "RoadManager.Places"). 못 읽으면 원본을 따로 두고 덮어쓰지 않음.</summary>
+    public sealed class PlaceSave : SerializableDataExtensionBase
+    {
+        const string Key = "RoadManager.Places";
+        const uint Magic = 0x524D5031; // "RMP1"
+        const int Format = 1;
+
+        static byte[] whole;
+        static bool blocked;
+
+        public override void OnLoadData()
+        {
+            Places.Clear();
+            whole = null;
+            blocked = false;
+            byte[] data;
+            try
+            {
+                data = serializableDataManager.LoadData(Key);
+            }
+            catch (Exception e)
+            {
+                blocked = true;
+                CSModernLog.Exception(e, "분기점 저장 꺼내기 · 이번에는 덮어쓰지 않음");
+                return;
+            }
+            if (data == null || data.Length == 0) return;
+            try
+            {
+                Places.All = Unpack(data, out Places.Next);
+            }
+            catch (Exception e)
+            {
+                Places.Clear();
+                whole = data;
+                CSModernLog.Exception(e, "분기점 저장 읽기 · 원본을 통째로 둠");
+            }
+        }
+
+        public override void OnSaveData()
+        {
+            if (blocked) return;
+            try
+            {
+                if (whole != null)
+                {
+                    SignSave.Aside(serializableDataManager, Key, whole);
+                    whole = null;
+                }
+                var all = Places.All;
+                if (all.Length > 0) serializableDataManager.SaveData(Key, Pack(all, Places.Next));
+                else serializableDataManager.EraseData(Key);
+            }
+            catch (Exception e)
+            {
+                CSModernLog.Exception(e, "분기점 저장 쓰기");
+            }
+        }
+
+        internal static byte[] Pack(Place[] all, int next)
+        {
+            using var ms = new MemoryStream();
+            var w = new BinaryWriter(ms);
+            w.Write(Magic);
+            w.Write(Format);
+            w.Write(next);
+            w.Write(all.Length);
+            foreach (var p in all) p.Write(w);
+            w.Flush();
+            return ms.ToArray();
+        }
+
+        internal static Place[] Unpack(byte[] data, out int next)
+        {
+            using var ms = new MemoryStream(data);
+            var r = new BinaryReader(ms);
+            if (r.ReadUInt32() != Magic) throw new InvalidDataException("머리 표가 다름");
+            int format = r.ReadInt32();
+            if (format != Format) throw new InvalidDataException("모르는 저장 판 " + format);
+            next = r.ReadInt32();
+            int n = r.ReadInt32();
+            if (n < 0 || n > data.Length) throw new InvalidDataException("개수가 이상함");
+            var all = new Place[n];
+            for (int i = 0; i < n; i++) all[i] = Place.Read(r);
+            return all;
+        }
+    }
+}

@@ -32,6 +32,8 @@ namespace RoadManager.Signs
         public int[] Link;
         /// <summary>함께 세운 한 벌의 번호(0 = 따로 세움).</summary>
         public int Set;
+        /// <summary>번호 · 이름 칸을 끌어다 쓴 분기점 · 나들목의 번호(0 = 손으로 적음).</summary>
+        public int Place;
         /// <summary>거리를 재는 갈림목(비면 앞으로 처음 갈라지는 곳).</summary>
         public Dest Goal;
         /// <summary>전광판: 보여 줄 것(Topic 마다 1비트) · 화면이 바뀌는 시간(초).</summary>
@@ -47,10 +49,14 @@ namespace RoadManager.Signs
         public float Room;
         /// <summary>문형: 두 기둥의 옆 자리(차가 가는 쪽의 오른쪽이 +)와 발 높이 차이.</summary>
         public float PostL, PostR, FootL, FootR;
+        /// <summary>고가도로 옆면에 붙인 받침: 기둥에서 다리 옆면까지(m, 0 = 땅이나 길 위에 섬). 문형은 왼쪽 · 오른쪽 기둥의 것, 나머지는 기둥에서 왼쪽 · 오른쪽으로 뻗는 것.</summary>
+        public float ShelfL, ShelfR;
         /// <summary>문형: 차로 묶음의 왼쪽 끝 · 오른쪽 끝 · 차로 수.</summary>
         public float LaneL, LaneR;
         public int Lanes;
 
+        /// <summary>길을 보고 저절로 채운 노선 칸(비트 = 칸 번호). 손으로 고치면 지워지고, 옮기면 새 길에 맞춰 다시 채움.</summary>
+        [NonSerialized] public int Auto;
         /// <summary>그려 둔 것(그릴 때 만들고, 바뀌거나 지우면 버림).</summary>
         [NonSerialized] public SignModel Model;
         /// <summary>모양을 만들다 실패함: 고칠 때까지 그리지 않음.</summary>
@@ -92,6 +98,9 @@ namespace RoadManager.Signs
             int[] a = { 0, 1, 2, 3, 6, 7 }, y = { 6, 7, 8, 9, 10, 11 };
             for (int i = 0; i < a.Length; i++) s.Text[fork ? y[i] : a[i]] = Text[fork ? a[i] : y[i]];
             s.Link[fork ? 6 : 0] = Link[fork ? 0 : 6];
+            // Y형의 왼쪽은 새로 생긴 칸이라 길의 노선으로 채우게 둠
+            s.Auto = fork ? (Auto & 1) << 6 | 1 << 1 : Auto >> 6 & 1;
+            s.Auto |= (fork ? Auto >> 6 & 1 : 0) << 10 | (fork ? 0 : Auto >> 10 & 1) << 6;
             if (fork && s.Text[11].Length > 0 && !s.Text[11].EndsWith("분기점")) s.Text[11] += "분기점";
             return s;
         }
@@ -125,7 +134,7 @@ namespace RoadManager.Signs
                 string t = "";
                 var d = Faces.Defs(Kind);
                 for (int i = 0; i < d.Length; i++)
-                    if ((d[i].Name == "지명" || Kind == Kind.KrOut) && Text[i].Length > 0) t += (t.Length > 0 ? " · " : "") + Text[i];
+                    if ((d[i].Name is "지명" or "글" || Kind == Kind.KrOut) && Text[i].Length > 0) t += (t.Length > 0 ? " · " : "") + Text[i];
                 if (Faces.Led(Kind)) t = (Text[0] + " " + Text[1]).Trim();
                 return t.Length > 0 ? t : "글 없음";
             }
@@ -161,6 +170,8 @@ namespace RoadManager.Signs
             w.Write(Show);
             w.Write(Period);
             w.Write(Ahead);
+            w.Write(ShelfL); w.Write(ShelfR);
+            w.Write(Place);
         }
 
         public static Sign Read(BinaryReader r)
@@ -213,6 +224,14 @@ namespace RoadManager.Signs
             }
             // 길이 끊겨 거리가 0 인 채 저장해도 거리 적기를 켜 둔 것은 남게
             if (r.BaseStream.Position < r.BaseStream.Length) s.Ahead = r.ReadBoolean() && Faces.Gore(s.Kind);
+            // 고가도로 받침이 생기기 전의 저장은 여기서 끝남
+            if (r.BaseStream.Position < r.BaseStream.Length)
+            {
+                s.ShelfL = r.ReadSingle();
+                s.ShelfR = r.ReadSingle();
+                if (!(s.ShelfL >= 0f && s.ShelfL < 50f && s.ShelfR >= 0f && s.ShelfR < 50f)) s.ShelfL = s.ShelfR = 0f;
+            }
+            if (r.BaseStream.Position < r.BaseStream.Length) s.Place = r.ReadInt32();
             return s;
         }
     }

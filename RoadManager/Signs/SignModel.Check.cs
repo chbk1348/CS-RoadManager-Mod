@@ -14,7 +14,7 @@ namespace RoadManager.Signs
         internal static string SelfCheck(byte[] file, string dump)
         {
             parts = Read(file);
-            for (int k = 0; k <= (int)Kind.JpTwin; k++)
+            for (int k = 0; k <= (int)Kind.JpToll; k++)
                 for (int lanes = 1; lanes <= 6; lanes++)
                     foreach (bool left in new[] { false, true })
                     {
@@ -112,10 +112,13 @@ namespace RoadManager.Signs
             s.Show = 5;
             s.Period = 7;
             s.Ahead = Faces.Gore(k);
+            // 고가 받침: 문형은 양쪽, 양쪽 판은 두 다리에 걸침, 나머지는 길 쪽으로
+            s.ShelfL = Faces.Gantry(k) || Faces.Twin(k) || !left ? 0.9f : 0f;
+            s.ShelfR = Faces.Gantry(k) || Faces.Twin(k) || left ? 0.9f : 0f;
             s.Goal = new Dest { Set = true, At = new Vector3(7f, 8f, 9f) };
             var raw = new List<byte[]>();
             var back = SignSave.Unpack(SignSave.Pack(new[] { s, s }, raw), raw);
-            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
+            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || back[1].ShelfL != s.ShelfL || back[1].ShelfR != s.ShelfR || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
             s = back[0];
             var all = Arrange(s);
             if (all.Length == 0) return "판 없음";
@@ -134,6 +137,13 @@ namespace RoadManager.Signs
                     var b = all[j];
                     if (Mathf.Abs(a.X - b.X) < (a.Width + b.Width) * 0.5f - 0.01f && a.Y < b.Y + b.Plate.Tall(b.Width) && b.Y < a.Y + a.Plate.Tall(a.Width)) return $"판 {j} · {i} 겹침";
                 }
+            }
+            if (!Faces.Gantry(k))
+            {
+                // 길이 발치보다 1.2m 높으면 판도 그만큼 높이
+                s.FootL = 1.2f;
+                if (Mathf.Abs(Arrange(s)[0].Y - all[0].Y - 1.2f) > 0.001f) return "낮은 땅에서 판 높이";
+                s.FootL = 0f;
             }
             // 판 가운데 · 기둥 발치를 보면 잡히고, 옆을 보면 안 잡힘
             s.Model = new SignModel { Panels = all };

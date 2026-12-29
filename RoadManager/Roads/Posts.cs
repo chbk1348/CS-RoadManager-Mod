@@ -85,6 +85,8 @@ namespace RoadManager.Roads
             if (!SignTool.Lanes(info, side, out _, out float edge, out _, out _, out _, out _)) return null;
             var right = new Vector3(go.z, 0f, -go.x);
             float x = (left ? -1f : 1f) * (edge + EdgeGap);
+            // 고가에서는 허공에 뜨지 않게 난간 자리에
+            if (Mathf.Abs(x) > info.m_halfWidth && SignTool.High(mid.y, mid + right * x)) x = Mathf.Sign(x) * (info.m_halfWidth - 0.15f);
             var at = mid + right * x;
             at.y = SignTool.Foot(mid, right, x, info.m_halfWidth);
             return new Sign { At = at, Yaw = Mathf.Atan2(go.x, go.z) * Mathf.Rad2Deg };

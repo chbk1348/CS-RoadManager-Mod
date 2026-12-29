@@ -57,12 +57,33 @@ namespace RoadManager.Roads
             }
             Shown = all.ToArray();
             Marks = Along(There.Steps.Length > 0 ? There : Back);
+            if (Split) Centre(Marks, Back.Curves);
+        }
+
+        /// <summary>상행 · 하행이 따로 깔린 곳에서는 마크를 한쪽 길이 아니라 두 길의 가운데로. 60m 넘게 떨어진 곳은 그대로.</summary>
+        internal static void Centre(Vector3[] marks, Bezier3[] other)
+        {
+            for (int i = 0; i < marks.Length; i++)
+            {
+                float min = 60f * 60f;
+                var near = marks[i];
+                foreach (var c in other)
+                {
+                    float d = c.DistanceSqr(marks[i], out float u);
+                    if (d >= min) continue;
+                    min = d;
+                    near = c.Position(u);
+                }
+                marks[i] = (marks[i] + near) * 0.5f;
+            }
         }
 
         /// <summary>길 위에 띄우는 이름과 그림(처음 보일 때 만듦). 다 그은 노선의 글은 바뀌지 않고 통째로 바꿔 끼움.</summary>
         public string Tag;
         public Texture2D Badge;
         public bool Drawn;
+        /// <summary>그림을 만들 때의 화면 배율.</summary>
+        public float DrawnAt;
 
         /// <summary>노선 표시를 띄울 자리: 길을 따라 500m 마다(짧은 노선은 가운데 하나).</summary>
         public Vector3[] Marks = new Vector3[0];
@@ -172,6 +193,7 @@ namespace RoadManager.Roads
         {
             foreach (var l in All) Solve(l);
             if (Editor.Drawing != null) Solve(Editor.Drawing);
+            Places.Again();
             settle = true;
         }
 
@@ -215,6 +237,7 @@ namespace RoadManager.Roads
                 if (!settle || jobs.Count > 0) return;
                 settle = false;
                 Names.Sync();
+                Numbers.Sync();
                 Posts.Rebuild();
             }
             catch (Exception e)
@@ -235,6 +258,7 @@ namespace RoadManager.Roads
             settle = false;
             Finder.Clear();
             Names.Clear();
+            Numbers.Clear();
             Posts.Clear();
         }
     }

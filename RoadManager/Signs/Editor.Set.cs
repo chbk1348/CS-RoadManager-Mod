@@ -63,6 +63,7 @@ namespace RoadManager.Signs
         static void Arrange()
         {
             LeaveSet();
+            Numbers.Fill(SetForm, gate, setSeg, setAt);
             sites = Bundle.Plan(gate, japan, SetForm, setSeg, setAt, tool);
         }
 

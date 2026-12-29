@@ -51,8 +51,8 @@ namespace RoadManager.Fixtures
 
         public void Tick() => route.Step(3000);
 
-        /// <summary>여기까지의 자리를 구함. 못 구하면 Why 에 까닭. median = 상행 · 하행 사이, 아니면 길 끝선에서 gap(m) 떨어진 곳.</summary>
-        public void To(ushort end, Vector3 p, bool median, float gap)
+        /// <summary>여기까지의 자리를 구함. 못 구하면 Why 에 까닭. median = 상행 · 하행 사이, 아니면 길 끝선에서 gap(m) 떨어진 곳. snug = 고가에서는 다리 밖 허공이 아니라 다리 끝에.</summary>
+        public void To(ushort end, Vector3 p, bool median, float gap, bool snug)
         {
             Runs = new Vector3[0][];
             Length = 0f;
@@ -74,7 +74,7 @@ namespace RoadManager.Fixtures
             if (!path[0].ToEnd) go = -go;
             Right = Vector3.Dot(hit - mid, new Vector3(go.z, 0f, -go.x)) >= 0f;
                         if (median) Right = true;
-            var raw = Walk(path, to, median, gap);
+            var raw = Walk(path, to, median, gap, snug);
             var runs = new List<Vector3[]>();
             foreach (var r in raw)
             {
@@ -112,7 +112,7 @@ namespace RoadManager.Fixtures
             return best;
         }
 
-        List<List<Vector3>> Walk(List<Step> path, float to, bool median, float gap)
+        List<List<Vector3>> Walk(List<Step> path, float to, bool median, float gap, bool snug)
         {
             var net = Singleton<NetManager>.instance;
             var b = net.m_segments.m_buffer;
@@ -143,8 +143,9 @@ namespace RoadManager.Fixtures
                     ushort twin = 0;
                     bool ok = !info.m_netAI.IsUnderground();
                     if (ok && median && !both) ok = Twin(near, id, mid, go * (Route.Ways(id) == 1 == toEnd ? 1f : -1f), right, info.m_halfWidth, out x, out twin);
-                    var p = mid + right * x;
-                    p.y = SignTool.Foot(mid, right, x, info.m_halfWidth);
+                    float off = snug && !median && Mathf.Abs(x) > info.m_halfWidth && SignTool.High(mid.y, mid + right * x) ? Mathf.Sign(x) * info.m_halfWidth : x;
+                    var p = mid + right * off;
+                    p.y = SignTool.Foot(mid, right, off, info.m_halfWidth);
                     if (ok) ok = !Covered(near, twin, p, median ? -Lap : Clear);
                     // 꺾인 곳 안쪽에서 뒤로 물러나는 점은 뺌
                     if (ok && run != null && run.Count > 0 && Vector3.Dot(p - run[run.Count - 1], go) < 0.2f) continue;

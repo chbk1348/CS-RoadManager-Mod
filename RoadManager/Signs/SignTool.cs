@@ -20,6 +20,9 @@ namespace RoadManager.Signs
         /// <summary>기둥 가운데에서 판 안쪽 끝까지(m).</summary>
         internal const float PanelGap = 0.45f;
 
+        /// <summary>길이 땅보다 이만큼(m) 넘게 높으면 고가로 보고, 기둥을 땅이 아니라 다리 옆면의 받침에 세움 · 그때 다리 옆면에서 기둥까지(m, 콘크리트 발이 난간에 안 박히게).</summary>
+        const float Deck = 1.5f, ShelfGap = 0.5f, ShelfOut = 1.3f;
+
         /// <summary>대어 보는 안내판(null = 고르기).</summary>
         public Sign Draft;
         public Sign Hover;
@@ -52,7 +55,7 @@ namespace RoadManager.Signs
             var cam = Camera.main;
             if (cam == null) return;
             var ray = cam.ScreenPointToRay(Input.mousePosition);
-            Hover = Row < 0 && Editor.Moving == null && !Editor.OnLines && !Editor.OnFixture ? Under(ray) : null;
+            Hover = Row < 0 && Editor.Moving == null && !Editor.OnLines && !Editor.OnFixture && !Editor.OnPlaces ? Under(ray) : null;
             if (Hover != null)
             {
                 // 놓은 판 위에서는 대어 보던 것을 숨기고, 누르면 그 판을 고침
@@ -71,6 +74,7 @@ namespace RoadManager.Signs
             ushort on = hit.m_netSegment != 0 && Route.Ways(hit.m_netSegment) != 0 ? hit.m_netSegment : Nearest(hit.m_hitPos);
             if (Editor.OnFixture) Editor.AimFixture(on, hit.m_hitPos, ray, Input.GetMouseButtonDown(0));
             else if (Editor.OnSet) Editor.AimSet(on, hit.m_hitPos, Input.GetMouseButtonDown(0));
+            else if (Editor.OnPlaces) Editor.AimPlace(on, hit.m_hitPos, Input.GetMouseButtonDown(0));
             else if (Editor.OnLines) Editor.AimLine(on, hit.m_hitPos, Input.GetMouseButtonDown(0));
             else if (Row >= 0)
             {
@@ -96,6 +100,7 @@ namespace RoadManager.Signs
             else
             {
                 Why = on == 0 ? "길에서 멀어요" : Snap(Draft, hit.m_hitPos, on);
+                if (Why == null && Roads.Numbers.Follow(Draft, on)) Editor.Refilled(Draft);
                 if (on != 0) Placed = true;
                 if (Input.GetMouseButtonDown(0) && Placed)
                 {
@@ -247,7 +252,7 @@ namespace RoadManager.Signs
                 {
                     s.At = mid;
                     s.Yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-                    s.FootL = 0f;
+                    s.FootL = s.ShelfL = s.ShelfR = 0f;
                 }
                 var ahead = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.forward * 5f;
                 edgeA = s.At - ahead;
@@ -282,6 +287,8 @@ namespace RoadManager.Signs
                 s.At = mid;
                 s.FootL = Foot(mid, right, l, half) - mid.y;
                 s.FootR = Foot(mid, right, r, half) - mid.y;
+                s.ShelfL = Shelf(mid, right, l, half);
+                s.ShelfR = Shelf(mid, right, r, half);
                 if (turn < 0f)
                 {
                     float t = l;
@@ -290,6 +297,9 @@ namespace RoadManager.Signs
                     t = s.FootL;
                     s.FootL = s.FootR;
                     s.FootR = t;
+                    t = s.ShelfL;
+                    s.ShelfL = s.ShelfR;
+                    s.ShelfR = t;
                 }
                 s.PostL = l;
                 s.PostR = r;
@@ -300,13 +310,23 @@ namespace RoadManager.Signs
             }
             else
             {
-                float post = side * (edge + (s.Kind == Kind.KrOut ? OutGap : PostGap)), lane = (s.LaneR - s.LaneL) / lanes, use = lane * Mathf.Min(2, lanes);
+                bool wide = s.Kind == Kind.KrOut;
+                float off = edge + (wide ? OutGap : PostGap), clear = half + (wide ? ShelfOut : ShelfGap);
+                // 고가에서는 난간에 박히지 않게 다리 바깥으로(길 안쪽에 여유가 있으면 그대로 길 위)
+                if (off > half - 0.6f && off < clear && High(mid, right, side * clear)) off = clear;
+                float post = side * off, lane = (s.LaneR - s.LaneL) / lanes, use = lane * Mathf.Min(2, lanes);
                 s.At = mid + right * post;
                 s.At.y = Foot(mid, right, post, half);
+                // 길보다 낮은 땅에 서면 판을 그만큼 올림
+                s.FootL = Mathf.Max(0f, mid.y - s.At.y);
+                s.FootR = 0f;
+                float shelf = Shelf(mid, right, post, half);
+                s.ShelfL = s.Left ? 0f : shelf;
+                s.ShelfR = s.Left ? shelf : 0f;
                 // 판 폭은 바깥 두 차로(한 차로면 그 차로) 안
                 s.Room = Mathf.Max(1.8f, use * 0.92f);
             }
-            if ((high || Faces.Exit(s.Kind) || Faces.Pole(s.Kind)) && !ai.m_highwayRules) return "고속도로에만 놓을 수 있어요";
+            if ((high || Faces.Exit(s.Kind) || Faces.Rest(s.Kind) || Faces.Pole(s.Kind)) && !ai.m_highwayRules) return "고속도로에만 놓을 수 있어요";
             return Crowded(s, high);
         }
 
@@ -320,9 +340,25 @@ namespace RoadManager.Signs
         internal static float Foot(Vector3 mid, Vector3 right, float x, float half)
         {
             if (Mathf.Abs(x) <= half + 0.2f) return mid.y;
-            var p = mid + right * x;
-            float ground = Singleton<TerrainManager>.instance.SampleDetailHeight(p);
-            return mid.y - ground > 4f ? mid.y : ground; // 다리 위에서는 길 높이에
+            return High(mid, right, x) ? mid.y : Singleton<TerrainManager>.instance.SampleDetailHeight(mid + right * x); // 고가에서는 길 높이에
+        }
+
+        /// <summary>길 가운데에서 옆으로 x 떨어진 자리의 땅이 길보다 한참 낮음.</summary>
+        static bool High(Vector3 mid, Vector3 right, float x) => High(mid.y, mid + right * x);
+
+        internal static bool High(float road, Vector3 at) => road - Singleton<TerrainManager>.instance.SampleDetailHeight(at) > Deck;
+
+        /// <summary>고가 옆에 선 기둥에서 다리 옆면까지(m). 땅이나 길 위에 서면 0.</summary>
+        static float Shelf(Vector3 mid, Vector3 right, float x, float half) => Mathf.Abs(x) > half + 0.2f && High(mid, right, x) ? Mathf.Abs(x) - half : 0f;
+
+        /// <summary>고가를 지원하기 전에 놓아 땅이나 허공에 선 것: 같은 길 · 같은 쪽에 다시 맞춘 사본, 그럴 것이 없으면 null.</summary>
+        internal Sign Lifted(Sign s)
+        {
+            if (s.ShelfL + s.ShelfR > 0f || s.Kind == Kind.KrOut || Faces.Twin(s.Kind) || !Route.Road(s, out ushort seg, out var mid, out _)) return null;
+            float half = Singleton<NetManager>.instance.m_segments.m_buffer[seg].Info.m_halfWidth;
+            var right = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.right;
+            var made = s.Copy();
+            return Snap(made, mid + right * (s.Left ? -half : half), seg) == null && made.ShelfL + made.ShelfR > 0f ? made : null;
         }
 
         /// <summary>
@@ -422,8 +458,8 @@ namespace RoadManager.Signs
             }
             if (!Placed) return;
             var c = Why == null ? Pal.Primary : Pal.Red;
-            fx.DrawSegment(cam, c, new Segment3(edgeA, edgeB), 0.35f, 0f, edgeA.y - 20f, edgeA.y + 20f, false, true);
-            if (Faces.Gantry(Draft.Kind)) fx.DrawSegment(cam, c, new Segment3(edgeC, edgeD), 0.35f, 0f, edgeC.y - 20f, edgeC.y + 20f, false, true);
+            fx.DrawSegment(cam, c, new Segment3(edgeA, edgeB), 0.35f, 0f, edgeA.y - Below, edgeA.y + Above, false, true);
+            if (Faces.Gantry(Draft.Kind)) fx.DrawSegment(cam, c, new Segment3(edgeC, edgeD), 0.35f, 0f, edgeC.y - Below, edgeC.y + Above, false, true);
             Feet(cam, fx, Draft, c);
         }
 
@@ -439,7 +475,10 @@ namespace RoadManager.Signs
             else Ring(cam, fx, s.At, c);
         }
 
-        static void Ring(RenderManager.CameraInfo cam, OverlayEffect fx, Vector3 p, Color c) => fx.DrawCircle(cam, c, p, 2.2f, p.y - 20f, p.y + 20f, false, true);
+        // 바닥에만 칠함: 위로 넓으면 5m 위의 판에도 칠해짐
+        const float Below = 4f, Above = 2f;
+
+        static void Ring(RenderManager.CameraInfo cam, OverlayEffect fx, Vector3 p, Color c) => fx.DrawCircle(cam, c, p, 2.2f, p.y - Below, p.y + Above, false, true);
 
         protected override void OnDisable()
         {

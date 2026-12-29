@@ -4,9 +4,9 @@ using System.Collections.Generic;
 namespace RoadManager.Signs
 {
     /// <summary>안내판 종류. 세이브에 번호로 남으므로 차례를 바꾸지 않음. 짝수 = 한국(KrFork 만 예외). 거리 표지(Post)는 노선에서 만들고, 한 벌(Set)은 여러 판에 나눠 넣을 글을 받는 자리라 둘 다 저장하지 않음.</summary>
-    internal enum Kind { KrGuide, JpGuide, KrGantry, JpGantry, KrAhead, JpAhead, KrMiles, JpMiles, KrPost, JpPost, KrOut, JpEnter, KrEntry, JpLedGantry, KrLedGantry, JpLedPost, KrLedPost, JpExitSet, KrExitSet, JpGateSet, KrGateSet, JpExitPole, KrExitPole, KrFork, KrTwin, JpTwin }
+    internal enum Kind { KrGuide, JpGuide, KrGantry, JpGantry, KrAhead, JpAhead, KrMiles, JpMiles, KrPost, JpPost, KrOut, JpEnter, KrEntry, JpLedGantry, KrLedGantry, JpLedPost, KrLedPost, JpExitSet, KrExitSet, JpGateSet, KrGateSet, JpExitPole, KrExitPole, KrFork, KrTwin, JpTwin, KrRest, JpRest, KrToll, JpToll }
 
-    internal enum Field { Text, Roman, Route, Number, Side, Place, Turn }
+    internal enum Field { Text, Roman, Route, Number, Side, Place, Turn, Shop }
 
     /// <summary>입력칸 하나.</summary>
     internal struct FieldDef
@@ -131,6 +131,10 @@ namespace RoadManager.Signs
         // 전광판: 직접 적은 문구
         static readonly FieldDef[] krLed = { T("문구", "첫 줄", "안전거리 확보"), T("문구", "둘째 줄", "졸음운전 주의") }, jpLed = { T("문구", "첫 줄", "ゆずり合い"), T("문구", "둘째 줄", "安全運転") };
 
+        // 시설 칸: f 식사 · g 주유 · r 정비 · s 숙박 · c 커피 · t 소풍(나무와 탁자)
+        static readonly FieldDef[] krRest = { T("휴게소", "지명", "새솔"), R("휴게소", "Saesol"), new("시설", "시설", Field.Shop, "fgr") }, jpRest = { T("휴게소", "지명", "緑台"), R("휴게소", "Midoridai"), new("시설", "시설", Field.Shop, "gfr") },
+            krToll = { T("요금소", "글", "요금내는곳"), R("요금소", "Tollgate") }, jpToll = { T("요금소", "글", "料金所"), R("요금소", "TOLL GATE") };
+
         static FieldDef Arrow(string v) => new("화살표", "화살표", Field.Turn, v);
 
         // 한 벌에 넣을 글(Bundle 이 판마다 나눠 넣음)
@@ -160,7 +164,7 @@ namespace RoadManager.Signs
             No("곧은 쪽", "E4"), T("곧은 쪽", "도로 이름", "北部道"), R("곧은 쪽", "HOKUBU EXP"), T("곧은 지명", "지명", "北中央JCT."), R("곧은 지명", "Kita-Chuo"),
         };
 
-        static readonly FieldDef[][] defs = { krGuide, jpGuide, krGantry, jpGantry, krAhead, jpAhead, krMiles, jpMiles, post, post, krOut, jpEnter, krEntry, jpLed, krLed, jpLed, krLed, jpExitSet, krExitSet, jpGateSet, krGateSet, jpGantry, krGantry, krFork, krTwin, jpGantry };
+        static readonly FieldDef[][] defs = { krGuide, jpGuide, krGantry, jpGantry, krAhead, jpAhead, krMiles, jpMiles, post, post, krOut, jpEnter, krEntry, jpLed, krLed, jpLed, krLed, jpExitSet, krExitSet, jpGateSet, krGateSet, jpGantry, krGantry, krFork, krTwin, jpGantry, krRest, jpRest, krToll, jpToll };
 
         public static FieldDef[] Defs(Kind k) => defs[(int)k];
 
@@ -169,7 +173,7 @@ namespace RoadManager.Signs
         public static bool Miles(Kind k) => k is Kind.KrMiles or Kind.JpMiles;
 
         /// <summary>세이브에 넣는 종류(놓을 수 있는 판).</summary>
-        public static bool Placed(Kind k) => k <= Kind.KrLedPost && !Post(k) || k is >= Kind.JpExitPole and <= Kind.JpTwin;
+        public static bool Placed(Kind k) => k <= Kind.KrLedPost && !Post(k) || k is >= Kind.JpExitPole and <= Kind.JpToll;
 
         public static bool Led(Kind k) => k is >= Kind.JpLedGantry and <= Kind.KrLedPost;
 
@@ -177,6 +181,11 @@ namespace RoadManager.Signs
         public static Kind Led(bool korean, bool fast) => fast ? korean ? Kind.KrLedGantry : Kind.JpLedGantry : korean ? Kind.KrLedPost : Kind.JpLedPost;
 
         public static bool Post(Kind k) => k is Kind.KrPost or Kind.JpPost;
+
+        public static bool Rest(Kind k) => k is Kind.KrRest or Kind.JpRest;
+
+        /// <summary>휴게소 · 요금소 예고: 그곳까지 거리를 적음.</summary>
+        public static bool Stop(Kind k) => k is >= Kind.KrRest and <= Kind.JpToll;
 
         public static bool Exit(Kind k) => k is Kind.KrAhead or Kind.JpAhead or Kind.KrFork;
 
@@ -326,20 +335,19 @@ namespace RoadManager.Signs
             },
         };
 
-        /// <summary>지도 · 목록 · 미리보기에 보일 노선 표시(바탕은 비침). 번호가 없거나 도안이 없는 것(한국 지방도)은 null.</summary>
+        /// <summary>지도 · 목록 · 미리보기에 보일 노선 표시(바탕은 비침). 작게 보이므로 이름 없이 번호만. 번호가 없거나 도안이 없는 것(한국 지방도)은 null.</summary>
         public static Plate Badge(Roads.Line l)
         {
             if (l.No.Trim().Length == 0 || !l.Japan && l.Kind == Roads.LineKind.Local) return null;
             string key = l.Kind == Roads.LineKind.Highway ? "e" : l.Kind == Roads.LineKind.National ? "n" : "p";
-            if (l.Japan && key == "e" && l.Name.Length + l.Roman.Length == 0) return new Plate { W = 58f, H = 42f, Draw = p => { p.Rect(0f, 0f, 58f, 42f, W, 6f); p.Rect(2f, 2f, 54f, 38f, JpGreen, 4.5f); p.Text(29f, 31f, 28f, l.No, W, 0, 48f); } };
-            if (l.Japan && key == "e") return new Plate { W = 128f, H = 42f, Draw = p => { p.Rect(0f, 0f, 128f, 42f, JpGreen, 3f); JpMark(p, new[] { l.No, l.Name, l.Roman }, 0, 2f, 1.8f, 124f); } };
+            if (l.Japan && key == "e") return new Plate { W = 58f, H = 42f, Draw = p => { p.Rect(0f, 0f, 58f, 42f, W, 6f); p.Rect(2f, 2f, 54f, 38f, JpGreen, 4.5f); p.Text(29f, 31f, 28f, l.No, W, 0, 48f); } };
             return new Plate
             {
                 W = 64f, H = l.Japan ? 50f : key == "e" ? 64f : 43f,
                 Draw = p =>
                 {
                     var f = new[] { key, l.No };
-                    if (l.Japan) JpRoute(p, f, 0, 1, 32f, 25f);
+                    if (l.Japan) JpRoute(p, f, 0, 1, 32f, 25f, true);
                     else KrRoute(p, f, 0, 1, 32f, key == "e" ? 32f : 21.5f, key == "e" ? 62f : 42f);
                 },
             };
@@ -347,7 +355,8 @@ namespace RoadManager.Signs
 
         // ---------------- 일본 국도 방향 안내판
 
-        static void JpRoute(Painter p, string[] f, int type, int no, float x, float y)
+        /// <summary>big = 지도 마크: 작게 보이므로 번호를 판의 것보다 크게.</summary>
+        static void JpRoute(Painter p, string[] f, int type, int no, float x, float y, bool big = false)
         {
             if (f[type].Length == 0 || f[no].Length == 0) return;
             p.Key = no;
@@ -355,8 +364,8 @@ namespace RoadManager.Signs
             string path = f[type] == "n" ? "M-19 -18Q0 -23 19 -18Q29 -14 25 -4Q17 11 7 20Q0 25 -7 20Q-17 11 -25 -4Q-29 -14 -19 -18Z" : "M-13 -23H13L25 0L13 23H-13L-25 0Z";
             p.Path(path, JpBlue);
             p.Way(path, 3f, W);
-            if (f[type] == "n") p.Text(0f, 4f, 18f, f[no], W, 0, 34f);
-            else p.Text(0f, 8f, 22f, f[no], W, 0, 36f);
+            if (f[type] == "n") p.Text(0f, big ? 5f : 4f, big ? 26f : 18f, f[no], W, 0, 34f);
+            else p.Text(0f, big ? 9.5f : 8f, big ? 26f : 22f, f[no], W, 0, big ? 38f : 36f);
             p.Mark(-28f, -24f, 28f, 24f);
             p.Pop();
             p.Key = -1;
@@ -617,6 +626,164 @@ namespace RoadManager.Signs
                 p.Pop();
             });
         }
+
+        // ---------------- 휴게소 · 요금소
+        // 한국: 도로표지규칙 별표 428-1 · 2(소풍), 428-3 · 6(종합), 433-1 · 2(매표소). 일본: 표식 일람 116の2-A, 115(실물 크기는 어림)
+
+        /// <summary>시설 그림 하나(높이 120, 가운데 x). ground = 뚫린 곳에 칠할 바탕.</summary>
+        static void Shop(Painter p, char what, float x, float y, float k, uint ground, bool kor)
+        {
+            float w = what switch { 'f' => 64f, 'g' => 76f, 'r' => kor ? 96f : 44f, 's' => 80f, _ => 88f };
+            p.Push(x - w * k * 0.5f, y, k);
+            switch (what)
+            {
+                case 'f':
+                    p.Path("M2 0V34C2 46 7 50 11 53L8 120H24L21 53C25 50 30 46 30 34V0H24V30H19V0H13V30H8V0Z", W);
+                    if (kor)
+                    {
+                        p.Ellipse(49f, 24f, 15f, 24f, W);
+                        p.Path("M45 40L42 120H57L53 40Z", W);
+                    }
+                    else p.Path("M43 0C56 6 62 26 60 62L56 66V120H43Z", W);
+                    break;
+                case 'g':
+                    p.Rect(22f, 0f, 54f, 120f, W, 3f);
+                    p.Rect(29f, 11f, 40f, 12f, ground);
+                    p.Rect(29f, 29f, 40f, 12f, ground);
+                    p.Way("M24 14L10 22L4 100C4 113 15 113 15 100L20 46", 5f, W);
+                    break;
+                case 'r' when kor:
+                    p.Ellipse(16f, 18f, 16f, 17f, W);
+                    p.Ellipse(80f, 18f, 16f, 17f, W);
+                    p.Rect(16f, 11f, 64f, 14f, W);
+                    p.Path("M-3 4L15 12V24L-3 32Z", ground);
+                    p.Path("M99 4L81 12V24L99 32Z", ground);
+                    p.Path("M18 80L27 52C28 49 30 48 33 48H63C66 48 68 49 69 52L78 80C83 82 85 86 85 91V111H11V91C11 86 13 82 18 80Z", W);
+                    p.Path("M27 78L34 56H62L69 78Z", ground);
+                    p.Ellipse(24f, 93f, 6f, 5f, ground);
+                    p.Ellipse(72f, 93f, 6f, 5f, ground);
+                    p.Rect(15f, 108f, 14f, 12f, W, 3f);
+                    p.Rect(67f, 108f, 14f, 12f, W, 3f);
+                    break;
+                case 'r':
+                    p.Ellipse(22f, 22f, 22f, 23f, W);
+                    p.Path("M12 -4H32V24L22 30L12 24Z", ground);
+                    p.Rect(14f, 36f, 16f, 84f, W, 8f);
+                    break;
+                case 's':
+                    p.Way("M2 44L40 12L78 44", 10f, W);
+                    p.Rect(3f, 54f, 8f, 66f, W);
+                    p.Rect(69f, 78f, 8f, 42f, W);
+                    p.Rect(3f, 100f, 74f, 9f, W);
+                    p.Ellipse(21f, 84f, 8f, 9f, W);
+                    p.Path("M31 97V88C40 68 66 72 68 97Z", W);
+                    break;
+                case 'c':
+                    p.Path("M8 34H68C68 62 60 78 48 82H28C16 78 8 62 8 34Z", W);
+                    p.Way("M66 40C86 35 88 56 74 63C70 65 66 66 60 66", 6f, W);
+                    p.Path("M0 88H78C74 96 68 98 62 98H16C10 98 4 96 0 88Z", W);
+                    break;
+            }
+            p.Pop();
+        }
+
+        /// <summary>한국 휴게소 예고. 거리가 없으면(들어가는 곳 앞) 화살표.</summary>
+        public static Plate KrRest(string[] f, string dist)
+        {
+            if (f[2] == "t") return Board(242f, 150f, KrBlue, 2.42f, 8f, p =>
+            {
+                p.Path("M140 15C132 28 118 38 106 41C112 44 118 44 124 43C118 56 108 66 99 68C108 72 120 72 131 69L126 101H154L149 69C160 72 172 72 181 68C172 66 162 56 156 43C162 44 168 44 174 41C162 38 148 28 140 15Z", W);
+                p.Rect(20f, 100f, 161f, 6f, W);
+                p.Rect(39f, 70f, 42f, 3f, W);
+                p.Rect(57f, 73f, 6f, 28f, W);
+                p.Rect(29f, 84f, 18f, 17f, W);
+                p.Rect(73f, 84f, 18f, 17f, W);
+                Txt(p, f, 0, 95f, 136f, 24f, 0, 140f);
+                Arrow(p, ExitArrow, dist.Length > 0 ? 200f : 196f, dist.Length > 0 ? 114f : 134f, dist.Length > 0 ? 24f : 36f, 45f);
+                p.Text(202f, 137f, 20f, dist, W, 0, 62f);
+            });
+            return new Plate
+            {
+                W = 400f, H = 280f, Ground = KrBlue, Meters = 4f,
+                Draw = p =>
+                {
+                    p.Frame(4f, 4f, 392f, 193f, 2.5f, W, 9f);
+                    p.Frame(4f, 202f, 392f, 74f, 2.5f, W, 9f);
+                    p.Key = 2;
+                    int n = f[2].Length;
+                    float step = n > 3 ? 88f : 131f;
+                    for (int i = 0; i < n; i++) Shop(p, f[2][i], 200f + (i - (n - 1) * 0.5f) * step, 40f, 1f, KrBlue, true);
+                    p.Key = -1;
+                    KrLine(p, f, 0, 30f, 256f, 48f, 210f);
+                    if (dist.Length > 0) p.Text(370f, 256f, 48f, dist, W, 1, 120f);
+                    else Arrow(p, ExitArrow, 338f, 262f, 50f, 45f);
+                    p.Key = -1;
+                },
+            };
+        }
+
+        /// <summary>한국 요금소 예고.</summary>
+        public static Plate KrToll(string[] f, string dist) => Board(300f, 225f, KrGreen, 3f, 10f, p =>
+        {
+            float y = dist.Length > 0 ? 0f : 28f;
+            Txt(p, f, 0, 150f, 78f + y, 50f, 0, 256f);
+            Txt(p, f, 1, 150f, 126f + y, 38f, 0, 256f);
+            p.Text(150f, 184f, 52f, dist, W, 0, 200f);
+        });
+
+        /// <summary>일본 휴게소 예고의 위 판(P 와 시설).</summary>
+        public static Plate JpRest(string[] f)
+        {
+            bool small = f[2].Length < 2;
+            float w = small ? 194f : 326f, h = small ? 85f : 115f, k = small ? 0.5f : 0.68f;
+            return new Plate
+            {
+                W = w, H = h, Ground = JpGreen, Meters = small ? 2.4f : 3.6f,
+                Draw = p =>
+                {
+                    int n = f[2].Length + 1;
+                    float step = (w - 20f) / n, x = 10f + step * 0.5f;
+                    p.Text(x, h * 0.5f + 60f * k, 166f * k, "P");
+                    p.Key = 2;
+                    for (int i = 1; i < n; i++) Shop(p, f[2][i - 1], x + step * i, h * 0.5f - 60f * k, k, JpGreen, false);
+                    p.Key = -1;
+                },
+            };
+        }
+
+        /// <summary>일본 휴게소 예고의 아래 판(거리와 이름).</summary>
+        public static Plate JpRestName(string[] f, string dist)
+        {
+            bool small = f[2].Length < 2;
+            float w = small ? 194f : 326f, h = small ? 71f : 87f, cut = dist.Length == 0 ? 3f : small ? 84f : 128f;
+            return new Plate
+            {
+                W = w, H = h, Ground = JpGreen, Meters = small ? 2.4f : 3.6f,
+                Draw = p =>
+                {
+                    p.Rect(cut, 3f, w - cut - 3f, h - 6f, W);
+                    p.Text(cut * 0.5f, h * 0.68f, h * 0.52f, dist, W, 0, cut - 12f);
+                    float x = (cut + w - 3f) * 0.5f, max = w - cut - 18f;
+                    Txt(p, f, 0, x, h * 0.54f, h * 0.42f, 0, max, false, JpGreen);
+                    Txt(p, f, 1, x, h * 0.86f, h * 0.27f, 0, max, false, JpGreen);
+                    p.Key = -1;
+                },
+            };
+        }
+
+        /// <summary>일본 요금소 예고: 글과 거리를 한 줄에.</summary>
+        public static Plate JpToll(string[] f, string dist) => new()
+        {
+            W = 292f, H = 133f, Ground = JpGreen, Meters = 3.4f,
+            Draw = p =>
+            {
+                float a = Math.Min(dist.Length > 0 ? 160f : 264f, p.Width(f[0], 50f)), b = dist.Length > 0 ? Math.Min(100f, p.Width(dist, 44f)) + 6f : 0f, x = 146f - (a + b) * 0.5f;
+                Txt(p, f, 0, x, 62f, 50f, -1, a);
+                p.Text(x + a + 6f, 62f, 44f, dist, W, -1, 100f);
+                Txt(p, f, 1, 146f, 112f, 44f, 0, 250f);
+                p.Key = -1;
+            },
+        };
 
         // ---------------- 일본 고속도로
 

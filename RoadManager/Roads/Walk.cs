@@ -39,13 +39,27 @@ namespace RoadManager.Roads
 
         bool Enters(ushort seg, ushort node) => (ways(seg) & (segs[seg].m_endNode == node ? 1 : 2)) != 0;
 
-        bool Leaves(ushort seg, ushort node) => (ways(seg) & (segs[seg].m_startNode == node ? 1 : 2)) != 0;
+        public bool Leaves(ushort seg, ushort node) => (ways(seg) & (segs[seg].m_startNode == node ? 1 : 2)) != 0;
 
         static Vector3 Flat(Vector3 v)
         {
             v.y = 0f;
             float m = v.magnitude;
             return m > 1e-4f ? v / m : Vector3.zero;
+        }
+
+        public ushort At(ushort node, int k) => nodes[node].GetSegment(k);
+
+        public bool Fast(ushort seg) => fast(seg);
+
+        public float Length(ushort seg) => segs[seg].m_averageLength;
+
+        /// <summary>차가 가는 쪽으로 두 끝(왕복이면 시작 → 끝).</summary>
+        public void Ends(ushort seg, out Vector3 from, out Vector3 to)
+        {
+            bool on = (ways(seg) & 1) != 0;
+            from = nodes[on ? segs[seg].m_startNode : segs[seg].m_endNode].m_position;
+            to = nodes[on ? segs[seg].m_endNode : segs[seg].m_startNode].m_position;
         }
 
         /// <summary>교차로에서 구간 안쪽으로 가는 방향 · 반대쪽 교차로를 보는 방향.</summary>
@@ -204,13 +218,20 @@ namespace RoadManager.Roads
         }
 
         /// <summary>본선(두 차로가 넘고 이 길보다 좁지 않은 고속도로)에 합쳐지는 곳.</summary>
-        bool Merged(ushort node, ushort cur)
+        bool Merged(ushort node, ushort cur) => Merged(node, cur, out _);
+
+        public bool Merged(ushort node, ushort cur, out ushort trunk)
         {
             for (int k = 0; k < 8; k++)
             {
                 ushort s = nodes[node].GetSegment(k);
-                if (s != 0 && s != cur && Enters(s, node) && fast(s) && lanes(s) >= Mathf.Max(2, lanes(cur))) return true;
+                if (s != 0 && s != cur && Enters(s, node) && fast(s) && lanes(s) >= Mathf.Max(2, lanes(cur)))
+                {
+                    trunk = s;
+                    return true;
+                }
             }
+            trunk = 0;
             return false;
         }
 

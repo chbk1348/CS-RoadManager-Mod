@@ -51,7 +51,7 @@ namespace RoadManager.Signs
         }
 
         /// <summary>누른 자리에서 가까운 갈라지는 곳. 들어오는 구간을 돌려주고 없으면 0.</summary>
-        static ushort Fork(Walk w, ushort seg, Vector3 at, out ushort node)
+        internal static ushort Fork(Walk w, ushort seg, Vector3 at, out ushort node)
         {
             var net = Singleton<NetManager>.instance;
             node = net.m_segments.m_buffer[seg].m_startNode;
@@ -188,13 +188,15 @@ namespace RoadManager.Signs
         /// <summary>나가는 곳: 두 길이 판 하나 설 만큼 벌어진 첫 자리의 가운데.</summary>
         static void Gore(Site site, Walk w, ushort node, ushort through, ushort exit)
         {
-            site.Why = Nose(w, node, through, exit, 3f, out var at, out float yaw, out _);
+            site.Why = Nose(w, node, through, exit, 3f, out var at, out float yaw, out float road, out float shelf);
             if (site.Why != null) return;
             foreach (var o in SignSave.All)
                 if (SignTool.Flat(o.At, at) < 3f && Mathf.Abs(o.At.y - at.y) < 6f) { site.Why = "표지판과 겹쳐요"; return; }
             site.Sign = Sign.New(Kind.KrOut);
             site.Sign.At = at;
             site.Sign.Yaw = yaw;
+            site.Sign.FootL = Mathf.Max(0f, road - at.y);
+            site.Sign.ShelfL = site.Sign.ShelfR = shelf;
         }
 
         /// <summary>양쪽에 판을 단 기둥을 이 길이 갈라지는 끝에 맞춤. 놓을 수 없으면 까닭.</summary>
@@ -204,12 +206,13 @@ namespace RoadManager.Signs
             ushort into = Fork(w, seg, hit, out ushort node);
             if (into == 0) return "고속도로가 갈라지는 곳을 누르세요";
             ushort through = w.Next(node, into), exit = w.Next(node, into, through);
-            string why = Nose(w, node, through, exit, 1.8f, out var at, out float yaw, out float road);
+            string why = Nose(w, node, through, exit, 1.8f, out var at, out float yaw, out float road, out float shelf);
             if (why != null) return why;
             s.At = at;
             s.Yaw = yaw;
             s.Left = !w.Right(node, through, exit);
             s.FootL = Mathf.Max(0f, road - at.y);
+            s.ShelfL = s.ShelfR = shelf;
             return null;
         }
 
@@ -218,17 +221,25 @@ namespace RoadManager.Signs
         {
             at = s.At;
             var w = Roads();
-            // 지금 옆의 길은 이미 갈라진 뒤라 갈림목까지 거슬러 감
+            if (!Into(w, ref seg, out ushort node)) return false;
+            var mid = Point(w.Near(node, seg, 15f), out var go);
+            float half = Singleton<NetManager>.instance.m_segments.m_buffer[seg].Info.m_halfWidth;
+            at = mid + new Vector3(go.z, 0f, -go.x) * (s.Left ? -half : half);
+            return true;
+        }
+
+        /// <summary>이미 갈라진 뒤의 길에서 갈림목까지 거슬러 가, 들어오는 구간과 그 교차로를 찾음.</summary>
+        internal static bool Into(Walk w, ref ushort seg, out ushort node)
+        {
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            node = 0;
             for (int i = 0; i < 8 && seg != 0; i++)
             {
-                ushort node = (Route.Ways(seg) & 1) != 0 ? b[seg].m_startNode : b[seg].m_endNode, into = w.Fork(node, 0);
+                node = (Route.Ways(seg) & 1) != 0 ? b[seg].m_startNode : b[seg].m_endNode;
+                ushort into = w.Fork(node, 0);
                 if (into != 0)
                 {
-                    var spot = w.Near(node, into, 15f);
-                    var mid = Point(spot, out var go);
-                    seg = spot.Seg;
-                    at = mid + new Vector3(go.z, 0f, -go.x) * (s.Left ? -b[seg].Info.m_halfWidth : b[seg].Info.m_halfWidth);
+                    seg = into;
                     return true;
                 }
                 seg = w.Before(node, seg);
@@ -239,11 +250,11 @@ namespace RoadManager.Signs
         // 대어 보는 동안 매 프레임 불려 목록을 다시 씀
         static readonly List<Vector4> main = new(), side = new();
 
-        /// <summary>두 길의 가장자리가 need 만큼 벌어진 첫 자리의 가운데. road = 두 길 가운데 높은 쪽의 높이.</summary>
-        static string Nose(Walk w, ushort node, ushort through, ushort exit, float need, out Vector3 at, out float yaw, out float road)
+        /// <summary>두 길의 가장자리가 need 만큼 벌어진 첫 자리의 가운데. road = 두 길 가운데 높은 쪽의 높이, shelf = 고가면 두 다리에 걸칠 받침의 반 길이.</summary>
+        static string Nose(Walk w, ushort node, ushort through, ushort exit, float need, out Vector3 at, out float yaw, out float road, out float shelf)
         {
             at = Vector3.zero;
-            yaw = road = 0f;
+            yaw = road = shelf = 0f;
             Trace(w, node, through, 260f, main);
             Trace(w, node, exit, 160f, side);
             for (int i = 1; i < side.Count; i++)
@@ -260,11 +271,14 @@ namespace RoadManager.Signs
                 if (min - side[i].w - main[near].w < need) continue;
                 at = Vector3.Lerp(p, q, (side[i].w + min - main[near].w) * 0.5f / min);
                 float ground = Singleton<TerrainManager>.instance.SampleDetailHeight(at);
-                if (Mathf.Abs(p.y - q.y) > 3f || p.y - ground > 4f || ground - p.y > 3f) return "다리 위거나 높이가 달라요";
-                var go = (Vector3)main[Mathf.Min(near + 1, main.Count - 1)] - (Vector3)main[Mathf.Max(near - 1, 0)];
-                at.y = ground;
-                yaw = Mathf.Atan2(go.x, go.z) * Mathf.Rad2Deg;
                 road = Mathf.Max(p.y, q.y);
+                bool high = SignTool.High(road, at);
+                // 고가 사이에서는 받침이 두 다리에 걸치므로 높이가 더 비슷해야 함
+                if (Mathf.Abs(p.y - q.y) > (high ? 1.5f : 3f) || ground - p.y > 3f) return "갈라진 두 길의 높이가 달라요";
+                if (high) shelf = (min - side[i].w - main[near].w) * 0.5f;
+                var go = (Vector3)main[Mathf.Min(near + 1, main.Count - 1)] - (Vector3)main[Mathf.Max(near - 1, 0)];
+                at.y = high ? road : ground;
+                yaw = Mathf.Atan2(go.x, go.z) * Mathf.Rad2Deg;
                 return null;
             }
             return "두 길이 벌어지는 곳이 없어요";
@@ -304,6 +318,7 @@ namespace RoadManager.Signs
             site.Map = Pick(site, form);
             var defs = Faces.Defs(s.Kind);
             var from = Faces.Defs(form.Kind);
+            s.Place = Places.Has(s.Kind) ? form.Place : 0;
             for (int i = 0; i < defs.Length; i++)
             {
                 int k = site.Map[i];

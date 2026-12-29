@@ -191,24 +191,27 @@ namespace RoadManager.Signs
         static readonly Dictionary<string, Texture2D> badges = new();
         static readonly List<Rect> placed = new();
 
-        /// <summary>노선 표시 그림(도안이 없으면 null).</summary>
-        static Texture2D Badge(Line l)
+        /// <summary>w × h 칸에 꼭 맞는 노선 표시 그림(도안이 없으면 null). 줄이거나 늘려 그리면 번호가 뭉개지므로 화면의 점 수 그대로 만듦.</summary>
+        static Texture2D Badge(Line l, float w, float h)
         {
-            string key = (l.Japan ? "j" : "k") + (int)l.Kind + l.No + (l.Japan && l.Kind == LineKind.Highway ? "\n" + l.Name + "\n" + l.Roman : "");
+            string key = (l.Japan ? "j" : "k") + (int)l.Kind + l.No + "\n" + Mathf.RoundToInt(w * Draw.S) + " " + Mathf.RoundToInt(h * Draw.S);
             if (badges.TryGetValue(key, out var t)) return t;
             // 글자를 칠 때마다 새 그림이 생기므로 넘치면 비움
             if (badges.Count > 64 + Lines.All.Length) DropBadges();
             World.Busy();
             var p = Faces.Badge(l);
-            return badges[key] = p == null ? null : SignModel.Clear(p, !l.Japan, p.W > 100f ? 256 : 128);
+            return badges[key] = p == null ? null : SignModel.Clear(p, !l.Japan, Mathf.Max(8, Mathf.RoundToInt(Mathf.Min(w / p.W, h / p.H) * Draw.S * p.W)));
         }
+
+        /// <summary>그림을 가운데 자리에, 화면의 점에 딱 맞춰.</summary>
+        static Rect Sharp(Vector2 mid, Texture2D t) => new(Mathf.Round(mid.x * Draw.S - t.width * 0.5f) / Draw.S, Mathf.Round(mid.y * Draw.S - t.height * 0.5f) / Draw.S, t.width / Draw.S, t.height / Draw.S);
 
         /// <summary>길 위에 노선 마크와 번호. 멀수록 드문드문, 겹치는 것은 뺌.</summary>
         static void RouteMarks()
         {
             var cam = Camera.main;
             if (!Draw.Repaint || cam == null) return;
-            const float Tall = 34f;
+            const float Size = 58f;
             placed.Clear();
             var eye = cam.transform.position;
             for (var kind = LineKind.Highway; kind <= LineKind.Local; kind++)
@@ -223,16 +226,16 @@ namespace RoadManager.Signs
                         if (i % each != (l.Marks.Length > each ? each / 2 : l.Marks.Length / 2)) continue;
                         var s = cam.WorldToScreenPoint(l.Marks[i]);
                         if (s.z <= 0f || !Open && Draw.IsOccludedByGame(s)) continue;
-                        if (l.Tag == null || l.Drawn && l.Badge == null)
+                        if (l.Tag == null || l.Drawn && (l.Badge == null || l.DrawnAt != Draw.S))
                         {
                             l.Tag = l.Label;
-                            l.Badge = Badge(l);
+                            l.Badge = Badge(l, Size, Size);
+                            l.DrawnAt = Draw.S;
                             l.Drawn = l.Badge != null;
                         }
                         var badge = l.Badge;
                         var at = new Vector2(s.x, Screen.height - s.y) / Draw.S;
-                        float h = badge != null && badge.width > badge.height * 2 ? 28f : Tall, w = badge != null ? h * badge.width / badge.height : 0f;
-                        var r = badge == null ? MapLabel.At(at, l.Tag) : new Rect(Mathf.Round(at.x - w * 0.5f), Mathf.Round(at.y - h * 0.5f), w, h);
+                        var r = badge == null ? MapLabel.At(at, l.Tag) : Sharp(at, badge);
                         if (r.xMax < 0f || r.x > Draw.Width || r.yMax < 0f || r.y > Draw.Height || Crowded(r)) continue;
                         placed.Add(r);
                         if (badge != null) Draw.Image(r, badge, 1f, ScaleMode.StretchToFill);
@@ -304,10 +307,8 @@ namespace RoadManager.Signs
         /// <summary>노선 표시를 칸 가운데에.</summary>
         static void PaintBadge(Rect r, Line l)
         {
-            var t = Badge(l);
-            if (t == null) return;
-            float k = Mathf.Min(r.width / t.width, r.height / t.height), w = t.width * k, h = t.height * k;
-            Draw.Image(new Rect(r.center.x - w * 0.5f, r.center.y - h * 0.5f, w, h), t, 1f, ScaleMode.StretchToFill);
+            var t = Badge(l, r.width, r.height);
+            if (t != null) Draw.Image(Sharp(r.center, t), t, 1f, ScaleMode.StretchToFill);
         }
 
         static bool SwitchRow(float w, string label, bool on)
@@ -341,8 +342,9 @@ namespace RoadManager.Signs
                 if (Draw.Repaint)
                 {
                     Draw.Round(box, Pal.GroundRaised, Ux.RadiusCtrl);
-                    bool mark = Badge(line) != null;
-                    if (mark) PaintBadge(new Rect(box.x + Ux.Step12, box.y + Gap, Ux.Step64 + Ux.Step24, box.height - Gap * 2f), line);
+                    var spot = new Rect(box.x + Ux.Step12, box.y + Gap, Ux.Step64 + Ux.Step24, box.height - Gap * 2f);
+                    bool mark = Badge(line, spot.width, spot.height) != null;
+                    if (mark) PaintBadge(spot, line);
                     float x = mark ? box.x + Ux.Step64 + Ux.Step48 : box.x + Ux.Step16;
                     Draw.TextFit(new Rect(x, box.y, box.xMax - Ux.Step12 - x, box.height), label, Ux.FontBody, Pal.InkTxt);
                 }

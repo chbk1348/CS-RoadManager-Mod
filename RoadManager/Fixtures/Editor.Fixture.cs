@@ -14,7 +14,7 @@ namespace RoadManager.Signs
 
         /// <summary>종류 칸의 그림: 두 줄 보와 기둥 · 분리대 단면과 방지판 · 아래만 막힌 판과 기둥 · 울타리.</summary>
         static readonly string[] fixPictures = { "M1 8h22v3H1zM1 12h22v3H1zM5 15v5M12 15v5M19 15v5", "M5 21l3-3l2-9h4l2 9l3 3zM11 9V2h2v7", "M3 3v18M12 3v18M21 3v18M3 4h18M3 13h18M3 17h18M3 20h18", "M4 21V8l2-3l2 3v13zM10 21V8l2-3l2 3v13zM16 21V8l2-3l2 3v13zM2 11h2M8 11h2M14 11h2M20 11h2M2 17h2M8 17h2M14 17h2M20 17h2" };
-        static readonly string[] FixNames = { "가드레일", "중앙분리대", "방음벽", "울타리 에셋" }, Places = { "가장자리", "가운데" }, Boards = { "투명판", "금속판" }, Heights = { "2m", "3m", "5m" };
+        static readonly string[] FixNames = { "가드레일", "중앙분리대", "방음벽", "울타리 에셋" }, Along = { "가장자리", "가운데" }, Boards = { "투명판", "금속판" }, Heights = { "2m", "3m", "5m" };
         static readonly byte[] heights = { 2, 3, 5 };
 
         /// <summary>새로 그을 것의 모양 · 끝선에서 떨어진 거리(울타리 에셋만 고침, 0.1m 단위).</summary>
@@ -101,7 +101,7 @@ namespace RoadManager.Signs
         static void Solve(ushort seg)
         {
             var k = fixDraft.Kind;
-            trace.To(seg, fixAt, k == FixKind.Median || k == FixKind.Asset && fixDraft.Centre, k == FixKind.Asset ? fixGap * 0.1f : k == FixKind.Wall ? 0.8f : 0.4f);
+            trace.To(seg, fixAt, k == FixKind.Median || k == FixKind.Asset && fixDraft.Centre, k == FixKind.Asset ? fixGap * 0.1f : k == FixKind.Wall ? 0.8f : 0.4f, k != FixKind.Asset);
             fixSolved = fixAt;
             fixStale = false;
             fixTime = Time.realtimeSinceStartup;
@@ -294,7 +294,7 @@ namespace RoadManager.Signs
         {
             if (!placed)
             {
-                Segmented.In(Labelled("자리", w), Places, f.Centre ? 1 : 0, out int c, true);
+                Segmented.In(Labelled("자리", w), Along, f.Centre ? 1 : 0, out int c, true);
                 if (c >= 0 && c == 1 != f.Centre)
                 {
                     f.Centre = c == 1;

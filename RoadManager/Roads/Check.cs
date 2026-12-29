@@ -1,3 +1,5 @@
+using System;
+using ColossalFramework.Math;
 using System.Collections.Generic;
 using RoadManager.Signs;
 using UnityEngine;
@@ -7,7 +9,7 @@ namespace RoadManager.Roads
     /// <summary>노선 자가 검사(문제 없으면 null). 게임 밖에서도 돌아감.</summary>
     internal static class Check
     {
-        internal static string Run() => Labels() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Bundles();
+        internal static string Run() => Labels() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
 
         static string Labels()
         {
@@ -140,6 +142,40 @@ namespace RoadManager.Roads
             if (w.Enter(21, out g) != null || g.Node != 12 || g.ForkNode != 14) return "입구(갈라지기 전을 누름)";
             if (w.Turn(12, 11, 21) < 30f || w.Turn(12, 12, 21) > -30f) return "꺾는 쪽 " + w.Turn(12, 11, 21);
             if (!w.Guide(g, out at, out int arm) || at.Seg != 10 || at.Left != 60f || arm != 0) return "방향 안내판 자리 " + at.Seg + " " + arm;
+            // 마크: 20m 떨어진 나란한 길은 가운데, 100m 떨어진 길은 그대로
+            Bezier3 Flat(float z) => new(new Vector3(300f, 0f, z), new Vector3(200f, 0f, z), new Vector3(100f, 0f, z), new Vector3(0f, 0f, z));
+            var marks = new[] { new Vector3(150f, 0f, 0f) };
+            Line.Centre(marks, new[] { Flat(100f), Flat(20f) });
+            if ((marks[0] - new Vector3(150f, 0f, 10f)).magnitude > 0.5f) return "마크 가운데 " + marks[0];
+            Line.Centre(marks, new[] { Flat(110f) });
+            if ((marks[0] - new Vector3(150f, 0f, 10f)).magnitude > 0.5f) return "먼 길의 마크 " + marks[0];
+            // 노선 칸: 본선 E1, 연결로 4 는 노선이 없고 그 끝에서 만나는 27 이 E2
+            var main = new Line { Id = 1, Japan = true, Kind = LineKind.Highway, No = "E1", Name = "東道" };
+            var other = new Line { Id = 2, Japan = true, Kind = LineKind.Highway, No = "E2", Name = "西道" };
+            var road = new Line { Id = 3, Japan = true, Kind = LineKind.National, No = "7" };
+            At(9, 1200f, -400f);
+            Seg(27, 5, 9, 1, 3, true, 340f);
+            Line On(ushort s) => s is 1 or 2 or 3 ? main : s == 27 ? other : s is 11 or 12 ? road : null;
+            var got = Numbers.Fork(w, On, 2, 3);
+            if (got.Through != main || got.Exit != other || got.Right != other || got.Left != main) return "갈림목의 노선";
+            // 노선이 연결로로 빠져나가면 곧은 쪽은 비움
+            got = Numbers.Fork(w, s => s is 1 or 2 or 4 ? main : null, 2, 3);
+            if (got.Through != null || got.Exit != main) return "빠져나가는 노선";
+            got = Numbers.Cross(w, On, 11, 12);
+            if (got.Through != road || got.Right != main || got.Fast != main || got.Left != null) return "교차로의 노선";
+            // 보기 글은 채우고, 손으로 적은 칸은 두고, 노선이 없는 길로 가면 보기 글로
+            var sign = Sign.New(Kind.JpGantry);
+            string first = string.Join("|", sign.Text);
+            var both = new Numbers.Found { Through = main, Exit = other };
+            if (!Numbers.Put(sign, both, true, false) || sign.Text[0] != "E2" || sign.Text[7] != "E1" || sign.Text[1] != "西道" || sign.Link[7] != 1) return "노선 칸 채우기";
+            if (Numbers.Put(sign, both, true, false)) return "같은 노선을 또 채움";
+            Links.Untie(sign, 0);
+            sign.Text[0] = "E9";
+            if (!Numbers.Put(sign, default, true, false) || sign.Text[0] != "E9" || sign.Text[7] != "C4" || sign.Link[7] != 0) return "손으로 적은 칸 " + sign.Text[0] + sign.Text[7];
+            if (!Numbers.Put(sign, both, false, true) || sign.Text[0] != "E2") return "단추로 채우기";
+            if (Numbers.Put(sign, default, false, false) || sign.Text[0] != "E2") return "놓은 판을 보기 글로 되돌림";
+            var other2 = Sign.New(Kind.JpGantry);
+            if (Numbers.Put(other2, new Numbers.Found { Through = road }, true, false) || string.Join("|", other2.Text) != first) return "맞지 않는 노선을 넣음";
             // 앞길 정체: 1 의 가운데에서 보면 300m 뒤 2 가 막힘, 3 까지 이어지면 길이가 늘어남
             bool Jam2(ushort s, bool end) => s == 2 && end;
             if (!w.Queue(1, 2, 300f, 5000f, Jam2, out float far, out float long_, out ushort where) || far != 300f || long_ != 400f || where != 2) return "앞쪽 정체 " + far + " " + long_;
@@ -152,6 +188,111 @@ namespace RoadManager.Roads
             Seg(26, 8, 5, 1, 1, true, 100f);
             if (!w.Queue(4, 5, 210f, 5000f, (s, end) => true, out far, out long_, out where) || long_ != 510f) return "고리 길의 정체 " + long_;
             return w.Enter(13, out g) == null ? "일반도로를 입구로 봄" : null;
+        }
+
+        /// <summary>
+        /// 고속도로 1 → … → 9(동쪽, 3차로)와 맞은편 11 → … → 19(서쪽). 갈림목: 2 = 일반도로로 나가고 맞은편으로 들어감(나들목),
+        /// 4 = 작은 안길을 거쳐 본선 5 로(휴게소), 6 = 다른 고속도로 31 → 33 에 합쳐짐(분기점), 7 = 맞은편으로 되돌아감, 3 = 건물이 붙은 샛길.
+        /// </summary>
+        static string Judging()
+        {
+            var nodes = new NetNode[64];
+            var segs = new NetSegment[64];
+            var ways = new int[64];
+            var lanes = new int[64];
+            var fast = new bool[64];
+            int next = 1;
+            void At(int n, float x, float z) => nodes[n].m_position = new Vector3(x, 0f, z);
+            ushort Seg(int a, int b, int way, int cars, bool quick)
+            {
+                int id = next++;
+                var d = nodes[b].m_position - nodes[a].m_position;
+                segs[id].m_startNode = (ushort)a;
+                segs[id].m_endNode = (ushort)b;
+                segs[id].m_startDirection = d.normalized;
+                segs[id].m_endDirection = -d.normalized;
+                segs[id].m_averageLength = d.magnitude;
+                nodes[a].AddSegment((ushort)id);
+                nodes[b].AddSegment((ushort)id);
+                ways[id] = way;
+                lanes[id] = cars;
+                fast[id] = quick;
+                return (ushort)id;
+            }
+            for (int i = 1; i <= 9; i++) { At(i, i * 500f, 0f); At(10 + i, 5500f - i * 500f, 40f); }
+            for (int i = 1; i < 9; i++) { Seg(i, i + 1, 1, 3, true); Seg(10 + i, 11 + i, 1, 3, true); }
+            // 나들목: 2 → 20 – 21(일반도로) → 맞은편 18 로
+            At(20, 1300f, -80f); At(21, 1300f, 300f);
+            Seg(2, 20, 1, 1, true); Seg(20, 21, 3, 2, false); Seg(21, 18, 1, 1, true);
+            // 휴게소: 4 → 22 – 23 → 5
+            At(22, 2150f, -60f); At(23, 2300f, -60f);
+            Seg(4, 22, 1, 1, true); ushort yard = Seg(22, 23, 1, 2, false); Seg(23, 5, 1, 1, true);
+            // 분기점: 6 → 24 → 다른 고속도로 31 → 32 → 33 의 32 로
+            At(24, 3300f, -100f); At(31, 3500f, 400f); At(32, 3500f, -400f); At(33, 3500f, -1200f);
+            Seg(31, 32, 1, 3, true); Seg(32, 33, 1, 3, true); Seg(6, 24, 1, 1, true); Seg(24, 32, 1, 1, true);
+            // 되돌아가는 길: 7 → 25 → 맞은편 13
+            At(25, 3900f, -60f); At(26, 4000f, -30f);
+            Seg(7, 25, 1, 1, true); Seg(25, 26, 1, 1, true); Seg(26, 13, 1, 1, true);
+            // 샛길: 3 → 27 → 4
+            At(27, 1750f, -50f);
+            ushort lane = Seg(3, 27, 1, 1, true); Seg(27, 4, 1, 1, true);
+            bool full = false;
+            var j = new Judge(new Walk(nodes, segs, i => ways[i], i => lanes[i], i => fast[i]), s => ways[s] != 0, s => full && s == lane);
+            string Is(ushort node, Judge.Meets want) => !j.Look(node) ? node + " 를 본선 갈림목으로 안 봄" : j.Found != want ? node + " 의 판정 " + j.Found : null;
+            string bad = Is(2, Judge.Meets.Road) ?? Is(4, Judge.Meets.Rest) ?? Is(6, Judge.Meets.Highway) ?? Is(7, Judge.Meets.None) ?? Is(3, Judge.Meets.None);
+            if (bad != null) return "갈림목 " + bad;
+            full = true;
+            if ((bad = Is(3, Judge.Meets.Rest)) != null) return "건물이 붙은 샛길 " + bad;
+            return j.Look(5) || j.Look(20) ? "합쳐지는 곳을 갈림목으로 봄" : null;
+        }
+
+        /// <summary>묶기 · 다시 찾아도 이름이 남기 · 저장 왕복 · 안내판에 넣기.</summary>
+        static string Placing()
+        {
+            var was = Places.All;
+            int next = Places.Next;
+            try
+            {
+                Gore At(PlaceKind k, float x, params ushort[] ramps) => new() { Kind = k, At = new Vector3(x, 0f, 0f), Ramps = ramps };
+                Places.All = new Place[0];
+                // 상행 · 하행 나들목은 하나, 연결로를 함께 쓰는 갈림목은 멀어도 하나, 요금소는 나들목 곁이어도 따로
+                Places.Match(Places.Group(new List<Gore> { At(PlaceKind.Ic, 0f), At(PlaceKind.Ic, 400f), At(PlaceKind.Jct, 3000f, 7), At(PlaceKind.Ic, 4000f, 7, 8), At(PlaceKind.Toll, 200f), At(PlaceKind.Pa, 6000f) }));
+                var all = Places.All;
+                if (all.Length != 4) return "묶은 수 " + all.Length;
+                Place Kinds(PlaceKind k) => Array.Find(Places.All, p => p.Kind == k);
+                Place ic = Kinds(PlaceKind.Ic), jct = Kinds(PlaceKind.Jct), pa = Kinds(PlaceKind.Pa);
+                if (ic?.At.x != 200f || jct?.At.x != 3500f || pa == null || Kinds(PlaceKind.Toll) == null) return "묶은 자리";
+                ic.No = "7"; ic.Name = "가람"; ic.Roman = "Garam"; ic.Edited = true;
+                pa.Kind = PlaceKind.Sa; pa.Fixed = true;
+                Places.Match(Places.Group(new List<Gore> { At(PlaceKind.Pa, 6100f), At(PlaceKind.Jct, 3500f) }));
+                if (Places.All.Length != 3 || Array.IndexOf(Places.All, ic) < 0 || !ic.Lost || jct.Lost || pa.Kind != PlaceKind.Sa || pa.Judged != PlaceKind.Pa || pa.At.x != 6100f) return "다시 찾기";
+                var back = PlaceSave.Unpack(PlaceSave.Pack(Places.All, 9), out int n);
+                var same = Array.Find(back, p => p.Id == ic.Id);
+                if (n != 9 || back.Length != 3 || same == null || same.No != "7" || same.Name != "가람" || same.Roman != "Garam" || !same.Edited || same.At != ic.At || !Array.Find(back, p => p.Id == pa.Id).Fixed) return "분기점 저장 왕복";
+                jct.Name = "나루";
+                if (jct.Called(true) != "나루분기점" || jct.Called(false) != "나루JCT." || ic.Called(true) != "가람") return "적는 이름";
+                foreach (Kind k in Enum.GetValues(typeof(Kind)))
+                {
+                    Places.Slots(k, out int no, out int name, out int roman);
+                    var d = Faces.Defs(k);
+                    foreach (int i in new[] { no, name, roman })
+                        if (i >= d.Length || i >= 0 && Links.Slot(d, i) > 0) return "번호 · 이름 칸 " + k + " " + i;
+                }
+                var sign = Sign.New(Kind.KrGantry);
+                string first = string.Join("|", sign.Text);
+                if (!Places.Put(sign, ic, true, false) || sign.Text[5] != "7" || sign.Text[6] != "가람" || sign.Place != ic.Id || Places.Put(sign, ic, true, false)) return "판에 이름 넣기";
+                if (Places.Put(sign, null, false, false) || !Places.Put(sign, null, true, false) || string.Join("|", sign.Text) != first || sign.Place != 0) return "보기 글로 되돌리기";
+                sign.Text[6] = "손글씨";
+                if (Places.Put(sign, ic, true, false) || !Places.Put(sign, ic, false, true)) return "손으로 적은 이름";
+                Places.Untie(sign, 6);
+                return sign.Place != 0 || Places.Put(sign, jct, true, false) ? "고친 이름 끊기" : null;
+            }
+            finally
+            {
+                Places.All = was;
+                Places.Next = next;
+                Places.Forget();
+            }
         }
 
         /// <summary>한 벌의 글이 판마다 제 칸에 들어가고, 노선 연결도 따라감.</summary>
@@ -197,13 +338,13 @@ namespace RoadManager.Roads
             var raw = new List<byte[]>();
             var got = SignSave.Unpack(SignSave.Pack(new[] { s }, raw), raw)[0];
             if (got.Link[5] != 5 || got.Text[6] != "南道" || got.Text[7] != "MINAMI EXP") return "노선 연결 저장";
-            // 앞 판의 저장(거리 켜기 · 한 벌 · 연결이 없던 때)도 읽힘
+            // 앞 판의 저장(고가 받침 · 거리 켜기 · 한 벌 · 연결이 없던 때)도 읽힘
             var ms = new System.IO.MemoryStream();
             s.Write(new System.IO.BinaryWriter(ms));
-            foreach (int cut in new[] { 1, 20, 26 })
+            foreach (int cut in new[] { 4, 12, 13, 32, 38 })
             {
                 var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - cut)));
-                if (old.Set != 0 || old.Goal.Set || old.Text[6] != "南道" || old.Link[5] != (cut < 26 ? 5 : 0)) return "앞 판 안내판 저장 " + cut;
+                if (old.Set != 0 || old.Goal.Set || old.Text[6] != "南道" || old.Link[5] != (cut < 38 ? 5 : 0)) return "앞 판 안내판 저장 " + cut;
             }
             Links.Untie(got, 8);
             if (got.Link[5] != 5) return "다른 칸이 연결을 끊음";
