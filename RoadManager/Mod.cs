@@ -28,9 +28,24 @@ namespace RoadManager
 
         static readonly CSModernRelease[] Changelog =
         {
-            new(Version, "2026-12-28",
+            new(Version, "2026-12-29",
+                "[신규] 노선: 시작과 끝을 누르면 도로를 따라 이어지고, 번호와 이름을 적으면 지나는 도로의 이름이 함께 바뀌어요. 노선을 지우면 원래 이름으로 돌아와요",
+                "[신규] 도로 시설물: 가드레일 · 중앙분리대 · 방음벽을 시작과 끝만 눌러 길을 따라 한 번에 세워요. 교차로와 갈림길에서는 저절로 끊겨요",
+                "[신규] 울타리 에셋: 창작마당의 가드레일 · 방음벽 · 중앙분리대 · 울타리 네트워크를 모두 불러와 길을 따라 놓아요. 놓은 것은 게임에 그대로 저장돼요",
+                "[신규] 도로 전광판(한국 · 일본): 앞길의 첫 정체까지 거리와 길이, 비 · 눈 · 안개, 재난 대피, 직접 적은 문구를 번갈아 보여 줘요. 고속도로는 문형, 다른 길은 기둥에 달려요",
+                "[신규] 교통 상황판: 달리는 차의 속도를 재서 도시 평균 속도와 흐름, 막히는 길 순위, 노선별 소통을 보여 주고 도로에 원활 · 서행 · 정체 색을 칠해요",
+                "[신규] 한 벌 세우기: 고속도로가 갈라지는 곳이나 들어가는 연결로를 한 번 누르면 출구 예고부터 나가는 곳까지 알맞은 거리에 한 번에 서요",
+                "[신규] 새 안내판: 한국 나가는 곳 · 진입부, 일본 고속도로 입구",
+                "[수정] 한 차로 연결로의 문형에서 갈라지는 쪽 판이 빠지지 않아요",
+                "[신규] 안내판의 노선 칸에서 노선을 고르면 번호와 이름이 채워지고, 노선을 고치면 이어진 안내판도 함께 바뀌어요",
+                "[신규] 길 위에 국도 · 고속도로 마크와 번호가 떠요. 노선 화면에서 끌 수 있어요",
+                "[신규] 노선을 따라 1km마다 거리 표지가 서요. 노선마다 끌 수 있어요",
                 "[신규] 국도 안내판(한국 방향 예고 · 일본 방향 안내판): 지명 · 로마자 · 노선 번호를 직접 적어 길 가장자리에 세워요",
                 "[신규] 고속도로 안내판(한국 차로 지정 · 출구점, 일본 갈림목): 문형이 길 폭과 차로 수에 맞게 서요",
+                "[신규] 출구 예고(한국 422 · 일본 분기점 예고): 나가는 곳까지 거리를 도로를 따라 재서 적어요. 고속도로 안내판에도 거리를 적을 수 있어요",
+                "[신규] 이정표(한국 421 · 일본 거리표): 목적지를 지도에서 찍으면 줄마다 거리를 재요. 도로를 고치면 다시 재요",
+                "[신규] 놓은 안내판의 판이나 기둥을 누르면 새로 놓던 중이어도 바로 고칠 수 있어요",
+                "[수정] 고속도로 문형의 기둥이 반대 차로로 넘어가지 않고 상행 · 하행 사이에 서요",
                 "[신규] 입력칸을 누르면 판에서 고치는 곳을 짚어 줘요. 교차로까지 거리는 도로를 따라 재요",
                 "[신규] 일본형 LED 신호등: 얇은 가로형 차량등(청 · 황 · 적), 보행등, 누름단추",
                 "[신규] 한국형 LED 신호등: 챙 달린 가로형 4색등(적 · 황 · 좌회전 · 녹), 남은 시간 표시가 붙은 보행등, 누름단추",
@@ -69,6 +84,9 @@ namespace RoadManager
         /// <summary>한국형(아니면 일본형).</summary>
         public bool Korean;
 
+        /// <summary>평소 화면에서도 길 위에 노선 표시(국도 · 고속도로 마크와 번호)를 띄움.</summary>
+        public bool RouteMarks = true;
+
         public static void Load() => Current = Load<Setting>(FilePath);
 
         public static void Save() => Save(FilePath, Current);
@@ -80,12 +98,18 @@ namespace RoadManager
 
         protected override void Build()
         {
-            var look = AddPage("일반").Section("신호등 모양", "도로의 신호등과 보행등이 모두 바뀌어요");
+            var page = AddPage("일반");
+            var look = page.Section("신호등 모양", "도로의 신호등과 보행등이 모두 바뀌어요");
             look.Steps("나라", "일본형은 얇은 3색등, 한국형은 챙 달린 4색등이에요. 한국형의 좌회전 화살표는 녹색등과 함께 켜져요.", new[] { "일본", "한국" }, () => Setting.Current.Korean ? 1 : 0, i =>
             {
                 Setting.Current.Korean = i == 1;
                 Setting.Save();
                 Signals.Restyle();
+            });
+            page.Section("노선").Toggle("도로 이름 되돌려 두기", "켜면 노선이 바꾼 도로 이름을 모두 원래대로 돌려요. 모드를 빼기 전에 켜고 저장하세요. 끄면 다시 붙이고, 도시마다 따로 기억해요.", () => Roads.Names.Off, on =>
+            {
+                Roads.Names.Off = on;
+                Roads.Lines.Changed();
             });
         }
     }
@@ -107,7 +131,13 @@ namespace RoadManager
             if (host != null) UnityEngine.Object.Destroy(host);
             host = null;
             Signs.Editor.Reset();
+            Roads.Lines.Clear();
+            Traffic.Speeds.Clear();
+            Traffic.Flows.Clear();
             Signs.World.Reset();
+            Fixtures.Fences.Reset();
+            Fixtures.FixtureSave.Clear();
+            Fixtures.Walls.Clear();
             Signs.SignSave.Clear();
             Signals.Restore();
         }

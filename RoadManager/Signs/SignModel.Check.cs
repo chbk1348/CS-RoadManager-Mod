@@ -14,14 +14,67 @@ namespace RoadManager.Signs
         internal static string SelfCheck(byte[] file, string dump)
         {
             parts = Read(file);
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k <= (int)Kind.KrLedPost; k++)
                 for (int lanes = 1; lanes <= 6; lanes++)
                     foreach (bool left in new[] { false, true })
                     {
-                        string bad = CheckOne((Kind)k, lanes, left, dump);
+                        string bad = !Faces.Placed((Kind)k) ? null : CheckOne((Kind)k, lanes, left, dump);
                         if (bad != null) return $"{(Kind)k} {lanes}차로 {(left ? "왼쪽" : "오른쪽")}: {bad}";
                     }
+            // 옆 도로 차로 앞에서 멈춤 · 멀면 끝선 자리 그대로 · 겹치는 갈림길과 좁은 가운데 선은 무시
+            if (SignTool.Between(6f, 8f, 8.9f, 0f) != 7f || SignTool.Between(6f, 20f, 8.9f, 0f) != 8.9f || SignTool.Between(6f, 5f, 8.9f, 0f) != 8.9f || SignTool.Between(-0.2f, 0.2f, 8.9f, 1f) != 8.9f) return "문형 기둥 자리";
+            string way = CheckRoute();
+            if (way != null) return "거리: " + way;
+            string line = Roads.Check.Run();
+            if (line != null) return "노선: " + line;
+            string flow = Traffic.Check.Run();
+            if (flow != null) return "교통: " + flow;
+            string fix = Fixtures.Check.Run(dump);
+            if (fix != null) return "시설물: " + fix;
+            var post = new Sign { Kind = Kind.JpPost, Text = new[] { "12" } };
+            foreach (bool rough in new[] { false, true })
+                if (Frame(post, Arrange(post), rough).T.Count == 0) return "거리 표지";
+            // 반쯤 비치는 흰 점 · 꽉 찬 색 · 빈 자리
+            Color32 half = Seen(0x808080, 0xFFFFFF), full = Seen(0x0A47A3, 0x0A47A3);
+            if (half.a != 128 || half.r != 255 || full.a != 255 || full.b != 0xA3 || Seen(0, 0xFFFFFF).a != 0) return "비치는 그림";
             return SignTool.Round(44f) == 40 && SignTool.Round(310f) == 300 && SignTool.Round(1240f) == 1200 && SignTool.Round(2f) == 10 ? null : "거리 어림";
+        }
+
+        /// <summary>1 → 2 → 3 → 4 는 일방통행(100m 씩), 4 → 1 은 돌아오는 긴 길(500m), 2 ↔ 5 는 왕복(50m). 목적지는 3 → 4 의 가운데.</summary>
+        static string CheckRoute()
+        {
+            var nodes = new NetNode[7];
+            var segs = new NetSegment[7];
+            var ways = new[] { 0, 1, 1, 1, 1, 3, 3 };
+            void Seg(ushort id, ushort a, ushort b, float len)
+            {
+                segs[id].m_startNode = a;
+                segs[id].m_endNode = b;
+                segs[id].m_averageLength = len;
+                nodes[a].AddSegment(id);
+                nodes[b].AddSegment(id);
+            }
+            Seg(1, 1, 2, 100f);
+            Seg(2, 2, 3, 100f);
+            Seg(3, 3, 4, 100f);
+            Seg(4, 4, 1, 500f);
+            Seg(5, 2, 5, 50f);
+            var r = new Route(nodes, segs, i => ways[i], 3, 0.5f);
+            if (r.From(1, 0.5f, true) != -1f) return "덜 쟀는데 값이 나옴";
+            for (int i = 0; i < 99 && !r.Done; i++) r.Step(1);
+            if (r.From(1, 0.5f, true) != 200f) return "곧은 길 " + r.From(1, 0.5f, true);
+            if (r.From(3, 0.25f, true) != 25f) return "같은 구간 앞 " + r.From(3, 0.25f, true);
+            if (r.From(3, 0.75f, true) != 775f) return "지나친 뒤 한 바퀴 " + r.From(3, 0.75f, true);
+            string Way(ushort seg, float at, bool toEnd) => string.Join(" ", r.Path(seg, at, toEnd).ConvertAll(s => s.Seg + (s.ToEnd ? "+" : "-")).ToArray());
+            if (Way(3, 0.75f, true) != "3+ 4+ 1+ 2+ 3+" || Way(3, 0.25f, true) != "3+" || Way(5, 0.5f, false) != "5- 2+ 3+") return "지나는 구간 " + Way(3, 0.75f, true);
+            if (r.Best(5, 0.5f, 3, out bool end) != 175f || end || r.Best(3, 0.25f, 1, out end) != 25f || !end) return "가까운 쪽";
+            if (r.From(5, 0.5f, false) != 175f) return "옆길에서 " + r.From(5, 0.5f, false);
+            // 가까운 값은 다 재기 전에도 굳음 · 목적지를 바꿔 다시 재기
+            float dead = r.From(5, 0.5f, true);
+            r.Restart(2, 0.5f);
+            r.Step(1);
+            if (r.Done || r.From(1, 0.5f, true) != 100f) return "다시 재기 " + r.From(1, 0.5f, true);
+            return dead == 0f ? null : "막다른 길 " + dead;
         }
 
         static string CheckOne(Kind k, int lanes, bool left, string dump)
@@ -35,27 +88,43 @@ namespace RoadManager.Signs
             s.PostL = -edge - 0.9f;
             s.PostR = edge + 0.9f;
             s.Room = Mathf.Max(1.8f, Mathf.Min(2, lanes) * 3.6f * 0.92f);
-            s.Reach = SignTool.ReachOf(k, s.Room);
             s.Distance = 300;
+            for (int i = 0; i < s.To.Length; i++) s.To[i] = new Dest { Set = i != 1, At = new Vector3(i, 2f, -3f), Distance = 4200 * i };
             s.Yaw = 30f;
+            s.Set = 4;
+            s.Show = 5;
+            s.Period = 7;
+            s.Goal = new Dest { Set = true, At = new Vector3(7f, 8f, 9f) };
             var raw = new List<byte[]>();
             var back = SignSave.Unpack(SignSave.Pack(new[] { s, s }, raw), raw);
-            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f) return "저장하고 읽은 것이 다름";
+            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
             s = back[0];
             var all = Arrange(s);
             if (all.Length == 0) return "판 없음";
             for (int i = 0; i < all.Length; i++)
             {
                 var a = all[i];
+                if (Faces.Gantry(k) && !Faces.Led(k) && lanes == 1 && all.Length < 3) return "한 차로에서 판이 빠짐";
                 if (a.Width < 1f || a.Width > 24f) return "판 폭 " + a.Width;
                 if (Faces.Gantry(k) && (a.X - a.Width * 0.5f < s.PostL || a.X + a.Width * 0.5f > s.PostR)) return "판이 기둥 밖 " + i;
-                if (!Faces.Gantry(k) && Mathf.Abs(a.X) < a.Width * 0.5f + 0.15f) return "판이 기둥에 닿음";
-                for (int j = 0; j < i; j++)
+                if (!Faces.Gantry(k) && k != Kind.KrOut && Mathf.Abs(a.X) < a.Width * 0.5f + 0.15f) return "판이 기둥에 닿음";
+                for (int j = 0; j < i && !a.Plate.Glow; j++)
                 {
                     var b = all[j];
                     if (Mathf.Abs(a.X - b.X) < (a.Width + b.Width) * 0.5f - 0.01f && a.Y < b.Y + b.Plate.Tall(b.Width) && b.Y < a.Y + a.Plate.Tall(a.Width)) return $"판 {j} · {i} 겹침";
                 }
             }
+            // 판 가운데 · 기둥 발치를 보면 잡히고, 옆을 보면 안 잡힘
+            s.Model = new SignModel { Panels = all };
+            s.At = new Vector3(40f, 3f, -70f);
+            float co = Mathf.Cos(s.Yaw * Mathf.Deg2Rad), si = Mathf.Sin(s.Yaw * Mathf.Deg2Rad);
+            Vector3 World(float x, float y, float z) => s.At + new Vector3(x * co + z * si, y, z * co - x * si);
+            var eye = World(3f, 25f, -40f);
+            bool Sees(Vector3 at) => SignTool.Hit(s, eye, (at - eye).normalized) < 1000f;
+            foreach (var p in all)
+                if (!Sees(World(p.X, p.Y + p.Plate.Tall(p.Width) * 0.5f, p.Z))) return "판을 눌러도 안 잡힘";
+            if (!Sees(World(Faces.Gantry(k) ? s.PostR : 0f, 0f, 0f)) || Sees(World(60f, 0f, 0f))) return "기둥 잡기";
+            s.Model = null;
             for (int lod = 0; lod < 2; lod++)
             {
                 var m = Frame(s, all, lod == 1);

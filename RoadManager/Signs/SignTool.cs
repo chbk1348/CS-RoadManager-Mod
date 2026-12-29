@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ColossalFramework;
 using ColossalFramework.Math;
 using ColossalFramework.UI;
@@ -12,13 +13,12 @@ namespace RoadManager.Signs
     {
         /// <summary>길에서 이만큼(m) 안이면 끝선에 붙음.</summary>
         const float Near = 12f;
-        /// <summary>끝선에서 기둥까지(m): 차로 위로 나온 기둥 · 문형.</summary>
-        const float PostGap = 0.4f, GantryGap = 0.9f;
+        /// <summary>끝선에서 기둥까지(m): 차로 위로 나온 기둥 · 문형 · 기둥 둘에 낮게 선 나가는 곳.</summary>
+        const float PostGap = 0.4f, GantryGap = 0.9f, OutGap = 1.7f;
+        /// <summary>왕복 도로에서 문형 기둥이 설 수 있는 가운데 틈(m).</summary>
+        const float MedianMin = 1f;
         /// <summary>기둥 가운데에서 판 안쪽 끝까지(m).</summary>
-        const float PanelGap = 0.45f;
-
-        /// <summary>기둥에서 판 가운데까지: 판은 기둥 바로 옆에서 시작.</summary>
-        internal static float ReachOf(Kind k, float room) => Mathf.Min(k == Kind.KrGuide ? 3.9f : 3.4f, room) * 0.5f + PanelGap;
+        internal const float PanelGap = 0.45f;
 
         /// <summary>대어 보는 안내판(null = 고르기).</summary>
         public Sign Draft;
@@ -27,7 +27,11 @@ namespace RoadManager.Signs
         public string Why;
         /// <summary>한 번이라도 자리를 잡음(잡기 전에는 그리지 않음).</summary>
         public bool Placed;
+        /// <summary>지도에서 목적지를 찍는 중인 이정표 줄(−1 = 아님).</summary>
+        public int Row = -1;
 
+        Vector3 spot;
+        bool spotted;
         Vector3 edgeA, edgeB, edgeC, edgeD;
 
         protected override void OnToolUpdate()
@@ -47,14 +51,37 @@ namespace RoadManager.Signs
             if (InputBlocker.BlocksMap(m_toolController.IsInsideUI) || GUIUtility.hotControl != 0 || CSModernUX.Draw.Holding) return;
             var cam = Camera.main;
             if (cam == null) return;
-            var input = new RaycastInput(cam.ScreenPointToRay(Input.mousePosition), cam.farClipPlane)
+            var ray = cam.ScreenPointToRay(Input.mousePosition);
+            Hover = Row < 0 && Editor.Moving == null && !Editor.OnLines && !Editor.OnFixture ? Under(ray) : null;
+            if (Hover != null)
+            {
+                // 놓은 판 위에서는 대어 보던 것을 숨기고, 누르면 그 판을 고침
+                Placed = false;
+                if (Input.GetMouseButtonDown(0)) Editor.Pick(Hover);
+                else if (Input.GetMouseButtonDown(1)) Editor.Back();
+                return;
+            }
+            var input = new RaycastInput(ray, cam.farClipPlane)
             {
                 m_netService = new RaycastService(ItemClass.Service.Road, ItemClass.SubService.None, ItemClass.Layer.Default),
                 m_ignoreSegmentFlags = NetSegment.Flags.None,
             };
             if (!RayCast(input, out var hit)) return;
-            Hover = null;
-            if (Draft == null)
+            if (Editor.OnFixture) Editor.AimFixture(hit.m_netSegment != 0 ? hit.m_netSegment : Nearest(hit.m_hitPos), hit.m_hitPos, ray, Input.GetMouseButtonDown(0));
+            else if (Editor.OnSet) Editor.AimSet(hit.m_netSegment != 0 ? hit.m_netSegment : Nearest(hit.m_hitPos), hit.m_hitPos, Input.GetMouseButtonDown(0));
+            else if (Editor.OnLines) Editor.AimLine(hit.m_netSegment != 0 ? hit.m_netSegment : Nearest(hit.m_hitPos), hit.m_hitPos, Input.GetMouseButtonDown(0));
+            else if (Row >= 0)
+            {
+                ushort at = hit.m_netSegment != 0 ? hit.m_netSegment : Nearest(hit.m_hitPos);
+                spotted = at != 0;
+                if (spotted) spot = Singleton<NetManager>.instance.m_segments.m_buffer[at].GetClosestPosition(hit.m_hitPos);
+                if (Input.GetMouseButtonDown(0))
+                {
+                    if (spotted) Editor.Aim(spot);
+                    else Toast.Show("길에서 멀어요", ToastKind.Info);
+                }
+            }
+            else if (Draft == null)
             {
                 float best = 6f;
                 foreach (var s in SignSave.All)
@@ -79,15 +106,62 @@ namespace RoadManager.Signs
             if (Input.GetMouseButtonDown(1)) Editor.Back();
         }
 
-        static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
+        /// <summary>마우스 밑의 놓은 안내판(가장 가까운 것, 없으면 null).</summary>
+        static Sign Under(Ray ray)
+        {
+            Sign best = null;
+            float min = float.MaxValue;
+            foreach (var s in SignSave.All)
+            {
+                float t = Hit(s, ray.origin, ray.direction);
+                if (t >= min) continue;
+                min = t;
+                best = s;
+            }
+            return best;
+        }
+
+        /// <summary>시선이 안내판의 판 · 기둥 · 문형 보에 닿는 거리. 안 닿으면 아주 큰 값.</summary>
+        internal static float Hit(Sign s, Vector3 from, Vector3 look)
+        {
+            const float Thick = 0.8f, Foot = 1.1f, Tall = 7f, BeamLow = 5.2f, BeamHigh = 7.6f, Face = -0.3f;
+            float co = Mathf.Cos(s.Yaw * Mathf.Deg2Rad), si = Mathf.Sin(s.Yaw * Mathf.Deg2Rad), min = float.MaxValue;
+            Vector3 o = from - s.At, d = new Vector3(look.x * co - look.z * si, look.y, look.x * si + look.z * co);
+            o = new Vector3(o.x * co - o.z * si, o.y, o.x * si + o.z * co);
+            bool gantry = Faces.Gantry(s.Kind);
+            float t = Mathf.Abs(d.z) > 1e-4f ? (Face - o.z) / d.z : 0f;
+            if (t > 0f)
+            {
+                float x = o.x + d.x * t, y = o.y + d.y * t;
+                if (gantry && x > s.PostL && x < s.PostR && y > BeamLow && y < BeamHigh) min = t;
+                if (s.Model != null)
+                    foreach (var p in s.Model.Panels)
+                        if (Mathf.Abs(x - p.X) < p.Width * 0.5f && y > p.Y && y < p.Y + p.Plate.Tall(p.Width)) min = t;
+            }
+            for (int i = 0; i < (gantry ? 2 : 1); i++)
+            {
+                float px = !gantry ? 0f : i == 0 ? s.PostL : s.PostR, foot = !gantry ? 0f : i == 0 ? s.FootL : s.FootR, flat = d.x * d.x + d.z * d.z;
+                // 기둥에 가장 가까이 지나는 점, 그리고 발치(내려다볼 때)
+                float near = flat > 1e-6f ? ((px - o.x) * d.x - o.z * d.z) / flat : 0f, down = d.y < -1e-4f ? (foot - o.y) / d.y : 0f;
+                float High(float at) => o.y + d.y * at - foot;
+                float Off(float at) => new Vector2(o.x + d.x * at - px, o.z + d.z * at).magnitude;
+                if (near > 0f && near < min && Off(near) < Thick && High(near) > 0f && High(near) < Tall) min = near;
+                if (down > 0f && down < min && Off(down) < Foot) min = down;
+            }
+            return min;
+        }
+
+        internal static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
 
         static Vector3 Post(Sign s, bool right) => s.At + Quaternion.Euler(0f, s.Yaw, 0f) * new Vector3(right ? s.PostR : s.PostL, 0f, 0f);
 
-        static ushort Nearest(Vector3 p)
+        internal static readonly List<ushort> around = new();
+
+        /// <summary>이 자리 둘레의 도로 구간을 around 에 담음(대어 보는 동안 매번 불려 목록을 다시 씀).</summary>
+        internal static void Around(Vector3 p)
         {
+            around.Clear();
             var net = Singleton<NetManager>.instance;
-            ushort best = 0;
-            float min = Near;
             int cx = (int)(p.x / 64f + 135f), cz = (int)(p.z / 64f + 135f);
             for (int z = Mathf.Max(0, cz - 1); z <= Mathf.Min(269, cz + 1); z++)
                 for (int x = Mathf.Max(0, cx - 1); x <= Mathf.Min(269, cx + 1); x++)
@@ -97,22 +171,70 @@ namespace RoadManager.Signs
                     {
                         var info = net.m_segments.m_buffer[id].Info;
                         if (info == null || info.m_netAI is not RoadBaseAI || (net.m_segments.m_buffer[id].m_flags & NetSegment.Flags.Created) == 0) continue;
-                        var q = net.m_segments.m_buffer[id].GetClosestPosition(p);
-                        float d = Flat(q, p) - info.m_halfWidth;
-                        if (Mathf.Abs(q.y - p.y) > 8f || d >= min) continue;
-                        min = d;
-                        best = id;
+                        around.Add(id);
                     }
                 }
+        }
+
+        internal static ushort Nearest(Vector3 p)
+        {
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            ushort best = 0;
+            float min = Near;
+            Around(p);
+            foreach (ushort id in around)
+            {
+                var q = b[id].GetClosestPosition(p);
+                float d = Flat(q, p) - b[id].Info.m_halfWidth;
+                if (Mathf.Abs(q.y - p.y) > 8f || d >= min) continue;
+                min = d;
+                best = id;
+            }
             return best;
         }
 
+        /// <summary>
+        /// 문형 기둥 자리(길 가운데에서 out 쪽으로 m). own = 우리 차로 묶음의 그쪽 끝, post = 끝선 기준 자리.
+        /// 상행 · 하행이 따로 깔린 고속도로에서 옆 도로 차로로 넘어가지 않게, 나란한 도로가 있으면 두 차로 사이 가운데에서 멈춤.
+        /// </summary>
+        static float Clear(ushort self, Vector3 mid, Vector3 dir, Vector3 toward, float own, float post)
+        {
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            var at = mid + toward * post;
+            Around(at);
+            foreach (ushort id in around)
+            {
+                if (id == self || b[id].Info.m_lanes == null) continue;
+                b[id].GetClosestPositionAndDirection(at, out var q, out var d);
+                if (Mathf.Abs(q.y - mid.y) > 4f || Mathf.Abs(Vector3.Dot(d, dir)) < 0.9f || Mathf.Abs(Vector3.Dot(q - at, dir)) > 4f) continue;
+                if ((b[id].m_flags & NetSegment.Flags.Invert) != 0) d = -d;
+                float t = d.z * toward.x - d.x * toward.z >= 0f ? 1f : -1f;
+                post = Between(own, Vector3.Dot(q - mid, toward) + NearLane(b[id].Info, t, NetInfo.Direction.None), post, 0f);
+            }
+            return post;
+        }
+
+        /// <summary>우리 차로 끝(own)과 건너편 차로 끝(other) 사이가 least 보다 넓으면 그 가운데를 넘지 않게. 겹치는 길(own 보다 안쪽)은 그대로.</summary>
+        internal static float Between(float own, float other, float post, float least) => other - own >= least ? Mathf.Min(post, (own + other) * 0.5f) : post;
+
+        internal static bool Car(NetInfo.Lane l) => (l.m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.TransportVehicle)) != 0 && (l.m_vehicleType & VehicleInfo.VehicleType.Car) != 0;
+
+        /// <summary>t 쪽(+1 오른쪽 · -1 왼쪽)으로 나갈 때 처음 닿는 차로 끝. skip 쪽으로 가는 차로는 뺌. 없으면 아주 큰 값.</summary>
+        static float NearLane(NetInfo info, float t, NetInfo.Direction skip)
+        {
+            float min = float.MaxValue;
+            foreach (var l in info.m_lanes)
+                if (Car(l) && (l.m_finalDirection & skip) == 0) min = Mathf.Min(min, l.m_position * t - l.m_width * 0.5f);
+            return min;
+        }
+
         /// <summary>안내판을 이 도로의 끝선에 맞춤. 놓을 수 없으면 까닭을 돌려줌.</summary>
-        string Snap(Sign s, Vector3 hit, ushort id)
+        internal string Snap(Sign s, Vector3 hit, ushort id)
         {
             ref var seg = ref Singleton<NetManager>.instance.m_segments.m_buffer[id];
             var info = seg.Info;
             if (info == null || info.m_netAI is not RoadBaseAI ai || info.m_lanes == null) return "도로에만 놓을 수 있어요";
+            if (Faces.Led(s.Kind)) s.Kind = Faces.Led(Faces.Korean(s.Kind), ai.m_highwayRules);
             seg.GetClosestPositionAndDirection(hit, out var mid, out var dir);
             bool inverted = (seg.m_flags & NetSegment.Flags.Invert) != 0;
             if (inverted) dir = -dir;
@@ -127,7 +249,8 @@ namespace RoadManager.Signs
             s.LaneL = Mathf.Min(laneA * turn, laneB * turn);
             s.LaneR = Mathf.Max(laneA * turn, laneB * turn);
             s.Lanes = lanes;
-            s.Distance = s.Kind == Kind.KrGuide ? ToJunction(id, mid, forward != inverted) : 0;
+            s.Distance = Ahead(s, id, mid, forward != inverted);
+            Route.Fill(s, id, mid, forward != inverted);
             bool high = Faces.Gantry(s.Kind);
             float half = info.m_halfWidth;
             edgeA = mid + right * (side * edge) - dir * 5f;
@@ -135,7 +258,11 @@ namespace RoadManager.Signs
             edgeC = edgeD = Vector3.zero;
             if (high)
             {
-                float a = edge * side, b = far * -side, l = Mathf.Min(a, b) - GantryGap, r = Mathf.Max(a, b) + GantryGap;
+                float ownNear = side > 0f ? laneB : -laneA, ownFar = side > 0f ? -laneA : laneB;
+                // 왕복 도로는 가운데에 기둥 설 틈이 있으면 거기까지, 없으면 길 전체를 건넘
+                float over = Between(ownFar, NearLane(info, -side, forward ? NetInfo.Direction.Forward : NetInfo.Direction.Backward), far + GantryGap, MedianMin);
+                float a = Clear(id, mid, dir, right * side, ownNear, edge + GantryGap) * side, b = Clear(id, mid, dir, right * -side, ownFar, over) * -side;
+                float l = Mathf.Min(a, b), r = Mathf.Max(a, b);
                 s.At = mid;
                 s.FootL = Foot(mid, right, l, half) - mid.y;
                 s.FootR = Foot(mid, right, r, half) - mid.y;
@@ -150,25 +277,26 @@ namespace RoadManager.Signs
                 }
                 s.PostL = l;
                 s.PostR = r;
-                edgeC = mid - right * (side * far) - dir * 5f;
+                edgeA = mid + right * (side * Mathf.Min(edge, a * side)) - dir * 5f;
+                edgeB = edgeA + dir * 10f;
+                edgeC = mid - right * (side * Mathf.Min(far, b * -side)) - dir * 5f;
                 edgeD = edgeC + dir * 10f;
-                if (!ai.m_highwayRules) return "고속도로에만 놓을 수 있어요";
             }
             else
             {
-                float post = side * (edge + PostGap), lane = (s.LaneR - s.LaneL) / lanes, use = lane * Mathf.Min(2, lanes);
+                float post = side * (edge + (s.Kind == Kind.KrOut ? OutGap : PostGap)), lane = (s.LaneR - s.LaneL) / lanes, use = lane * Mathf.Min(2, lanes);
                 s.At = mid + right * post;
                 s.At.y = Foot(mid, right, post, half);
                 // 판 폭은 바깥 두 차로(한 차로면 그 차로) 안
                 s.Room = Mathf.Max(1.8f, use * 0.92f);
-                s.Reach = ReachOf(s.Kind, s.Room);
             }
+            if ((high || Faces.Exit(s.Kind)) && !ai.m_highwayRules) return "고속도로에만 놓을 수 있어요";
             foreach (var o in SignSave.All)
                 if (o != Editor.Moving && Mathf.Abs(o.At.y - s.At.y) < 6f && Flat(o.At, s.At) < (high && Faces.Gantry(o.Kind) ? 8f : 3f)) return "표지판과 겹쳐요";
             return null;
         }
 
-        static float Foot(Vector3 mid, Vector3 right, float x, float half)
+        internal static float Foot(Vector3 mid, Vector3 right, float x, float half)
         {
             if (Mathf.Abs(x) <= half + 0.2f) return mid.y;
             var p = mid + right * x;
@@ -190,7 +318,7 @@ namespace RoadManager.Signs
             float outer = float.MinValue;
             foreach (var l in info.m_lanes)
             {
-                bool car = (l.m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.TransportVehicle)) != 0 && (l.m_vehicleType & VehicleInfo.VehicleType.Car) != 0;
+                bool car = Car(l);
                 if (!car && l.m_laneType != NetInfo.LaneType.Parking) continue;
                 edge = Mathf.Max(edge, l.m_position * side + l.m_width * 0.5f);
                 far = Mathf.Max(far, -l.m_position * side + l.m_width * 0.5f);
@@ -201,8 +329,7 @@ namespace RoadManager.Signs
             if (outer == float.MinValue) return false;
             foreach (var l in info.m_lanes)
             {
-                if ((l.m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.TransportVehicle)) == 0 || (l.m_vehicleType & VehicleInfo.VehicleType.Car) == 0) continue;
-                if ((l.m_finalDirection & (forward ? NetInfo.Direction.Forward : NetInfo.Direction.Backward)) == 0) continue;
+                if (!Car(l) || (l.m_finalDirection & (forward ? NetInfo.Direction.Forward : NetInfo.Direction.Backward)) == 0) continue;
                 laneA = Mathf.Min(laneA, l.m_position - l.m_width * 0.5f);
                 laneB = Mathf.Max(laneB, l.m_position + l.m_width * 0.5f);
                 lanes++;
@@ -210,8 +337,11 @@ namespace RoadManager.Signs
             return lanes > 0;
         }
 
-        /// <summary>차가 가는 쪽으로 길을 따라 첫 교차로까지(m). 막다른 길이나 5km 안에 없으면 0.</summary>
-        static int ToJunction(ushort seg, Vector3 from, bool toEnd)
+        /// <summary>판에 적을 앞쪽 거리(갈림목을 정해 둔 것은 Route.Fill 이 잼): 한국 방향 예고 = 교차로까지, 출구 예고(와 거리를 적는 문형) = 나가는 곳까지, 나머지 = 0.</summary>
+        internal static int Ahead(Sign s, ushort seg, Vector3 from, bool toEnd) => s.Goal.Set ? s.Distance : s.Kind == Kind.KrGuide ? ToJunction(seg, from, toEnd, false) : Faces.Exit(s.Kind) || s.Ahead ? ToJunction(seg, from, toEnd, true) : 0;
+
+        /// <summary>차가 가는 쪽으로 길을 따라 첫 교차로까지(m). exit = 길이 갈라지는 곳까지(합쳐지기만 하는 곳은 지나침). 막다른 길이나 5km 안에 없으면 0.</summary>
+        static int ToJunction(ushort seg, Vector3 from, bool toEnd, bool exit)
         {
             var net = Singleton<NetManager>.instance;
             var b = net.m_segments.m_buffer;
@@ -224,12 +354,13 @@ namespace RoadManager.Signs
                 for (int k = 0; k < 8; k++)
                 {
                     ushort o = net.m_nodes.m_buffer[node].GetSegment(k);
-                    if (o == 0 || b[o].Info == null || b[o].Info.m_netAI is not RoadBaseAI) continue;
+                    if (o == 0 || o == seg || b[o].Info == null || b[o].Info.m_netAI is not RoadBaseAI) continue;
+                    if (exit && (Route.Ways(o) & (b[o].m_startNode == node ? 1 : 2)) == 0) continue;
                     n++;
-                    if (o != seg) next = o;
+                    next = o;
                 }
-                if (n > 2) return Round(d);
-                if (n < 2) return 0;
+                if (n > 1) return Round(d);
+                if (n < 1) return 0;
                 seg = next;
                 d += b[seg].m_averageLength;
                 node = b[seg].m_startNode == node ? b[seg].m_endNode : b[seg].m_startNode;
@@ -246,8 +377,23 @@ namespace RoadManager.Signs
 
         public override void RenderOverlay(RenderManager.CameraInfo cam)
         {
+            if (Editor.OnLines)
+            {
+                Editor.LineOverlay(cam);
+                return;
+            }
+            if (Editor.OnFixture)
+            {
+                Editor.FixtureOverlay(cam);
+                return;
+            }
+            if (Editor.OnSet) Editor.SetOverlay(cam);
+            if (Editor.OnFlow) Editor.FlowOverlay(cam);
             var fx = Singleton<RenderManager>.instance.OverlayEffect;
-            if (Draft == null)
+            if (Row >= 0 && spotted) Ring(cam, fx, spot, Pal.Primary);
+            foreach (var t in (Draft ?? Editor.Picked)?.To ?? none)
+                if (t.Set) Ring(cam, fx, t.At, Pal.Primary);
+            if (Draft == null || Hover != null)
             {
                 var s = Hover ?? Editor.Picked;
                 if (s != null) Feet(cam, fx, s, Pal.Primary);
@@ -259,6 +405,8 @@ namespace RoadManager.Signs
             if (Faces.Gantry(Draft.Kind)) fx.DrawSegment(cam, c, new Segment3(edgeC, edgeD), 0.35f, 0f, edgeC.y - 20f, edgeC.y + 20f, false, true);
             Feet(cam, fx, Draft, c);
         }
+
+        static readonly Dest[] none = new Dest[0];
 
         static void Feet(RenderManager.CameraInfo cam, OverlayEffect fx, Sign s, Color c)
         {
@@ -277,6 +425,7 @@ namespace RoadManager.Signs
             base.OnDisable();
             Hover = null;
             Placed = false;
+            Row = -1;
         }
     }
 }

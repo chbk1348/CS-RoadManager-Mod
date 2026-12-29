@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using ColossalFramework;
 using ColossalFramework.UI;
 using CSModernUX;
+using RoadManager.Fixtures;
+using RoadManager.Roads;
+using RoadManager.Traffic;
 using UnityEngine;
 using Ux = CSModernUX.CSModernDesign;
 
@@ -12,36 +15,36 @@ namespace RoadManager.Signs
     /// 안내판 놓기 화면(캔버스 '[CSModernUX 4.0] Road Manager 표지판 배치'): 왼쪽 메뉴 + 설정 판. 열린 동안 게임 UI 를 숨김.
     /// 입력칸을 고르면 미리보기와 길 위의 판에서 그 글자를 짚어 줌. 메인 스레드 전용.
     /// </summary>
-    internal static class Editor
+    internal static partial class Editor
     {
-        enum Pane { Guide, Highway, List }
+        enum Pane { Guide, Highway, Ahead, Miles, List, Lines, Set, Flow, Led, Fixture }
 
         const float MenuW = 232f, Pad = Ux.Step16, Gap = Ux.Step8, FieldH = Ux.BtnSmallH;
         const string Focus = "rmSign";
-        const string IcSign = "M12 21V4M5 6h11l3 3-3 3H5zM8 21h8", IcGantry = "M4 21V4h16v17M4 7h16M7 7v6h4V7M13 7v6h4V7", IcList = "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", IcDel = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", IcMove = "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3";
+        const string IcSign = "M12 21V4M5 6h11l3 3-3 3H5zM8 21h8", IcGantry = "M4 21V4h16v17M4 7h16M7 7v6h4V7M13 7v6h4V7", IcAhead = "M9 21V3M6 6l3-3 3 3M9 16l8-8M12 8h5v5", IcMiles = "M4 5h16v12H4zM8 9h3M15 9h1M8 13h3M15 13h1M12 17v4", IcList = "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", IcDel = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", IcMove = "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3";
 
-        static readonly string[] Countries = { "한국", "일본" }, Colors = { "교외 녹색", "시내 파랑" }, KrRoutes = { "없음", "국도", "고속" }, JpRoutes = { "없음", "국도", "지방도" }, Sides = { "없음", "동 E", "서 W", "남 S", "북 N" };
-        static readonly string[] KrRouteKeys = { "", "n", "e" }, JpRouteKeys = { "", "n", "p" }, SideKeys = { "", "동E", "서W", "남S", "북N" };
+        static readonly string[] Countries = { "한국", "일본" }, Colors = { "교외 녹색", "시내 파랑" }, KrRoutes = { "없음", "국도", "고속" }, JpRoutes = { "없음", "국도", "지방도" }, Marks = { "안 적음", "적음" }, Sides = { "없음", "동 E", "서 W", "남 S", "북 N" };
+        static readonly string[] KrRouteKeys = { "", "n", "e" }, JpRouteKeys = { "", "n", "p" }, PaneNames = { "국도 안내판", "고속도로 안내판", "출구 예고", "이정표", "놓은 안내판", "노선", "한 벌 세우기", "교통 상황판", "전광판", "시설물" }, Turns = { "왼쪽", "오른쪽" }, TurnKeys = { "l", "r" }, SmallNames = { "나가는 곳", "고속도로 입구", "진입부" }, SideKeys = { "", "동E", "서W", "남S", "북N" };
 
         static SignTool tool;
         static Pane pane;
         static bool japan, uiHidden;
         static Rect menu, panel;
-        static readonly Sign[] drafts = new Sign[4];
+        static readonly Sign[] drafts = new Sign[8];
 
         /// <summary>목록이나 지도에서 고른 것 · 옮기는 중인 것(놓을 때까지 제자리에 둠).</summary>
         public static Sign Picked, Moving;
 
         // 미리보기 그림과 지금 짚은 칸
-        static Texture2D preview;
-        static Painter previewPaint;
+        static Texture2D[] preview = new Texture2D[0];
+        static Painter[] previewPaint;
         static string previewKey;
         static float changedAt = -1f;
         static int focused = -1;
 
         public static bool Open => tool != null && ToolsModifierControl.toolController != null && ToolsModifierControl.toolController.CurrentTool == tool;
 
-        static Sign Current => Moving != null ? tool.Draft : pane == Pane.List ? Picked : drafts[(pane == Pane.Highway ? 2 : 0) + (japan ? 1 : 0)];
+        static Sign Current => pane is Pane.Lines or Pane.Flow or Pane.Fixture ? null : pane == Pane.Set ? SetForm : pane == Pane.Led && Moving == null ? LedDraft : Moving != null ? tool.Draft : pane == Pane.List ? Picked : drafts[(int)pane * 2 + (japan ? 1 : 0)];
 
         public static void Toggle()
         {
@@ -55,6 +58,8 @@ namespace RoadManager.Signs
             for (int i = 0; i < drafts.Length; i++) drafts[i] ??= Sign.New((Kind)i);
             if (tool == null) tool = tc.gameObject.GetComponent<SignTool>() ?? tc.gameObject.AddComponent<SignTool>();
             tc.CurrentTool = tool;
+            Route.AgainAll();
+            Lines.SolveAll();
             Show(Pane.Guide);
         }
 
@@ -72,11 +77,18 @@ namespace RoadManager.Signs
             InputBlocker.Release();
             for (int i = 0; i < drafts.Length; i++) Drop(ref drafts[i]);
             Picked = Moving = null;
-            if (preview != null) UnityEngine.Object.Destroy(preview);
-            preview = null;
+            DropPreview();
+            Route.Clear();
             previewPaint = null;
             previewKey = null;
             tool = null;
+            LeaveLines();
+            LeaveSet();
+            LeaveFixture();
+            Bundle.Clear();
+            for (int i = 0; i < leds.Length; i++) Drop(ref leds[i]);
+            for (int i = 0; i < forms.Length; i++) forms[i] = null;
+            DropBadges();
         }
 
         static void Drop(ref Sign s)
@@ -90,27 +102,49 @@ namespace RoadManager.Signs
             pane = p;
             GUIUtility.keyboardControl = 0;
             Moving = null;
+            LeaveLines();
+            LeaveSet();
+            LeaveFixture();
+            if (p == Pane.Fixture) Walls.Prune();
             if (p != Pane.List) Picked = null;
             tool.Placed = false;
-            tool.Draft = p == Pane.List ? null : Current;
+            tool.Row = -1;
+            tool.Draft = p is Pane.List or Pane.Set or Pane.Flow or Pane.Fixture ? null : Current;
             changedAt = 0f;
         }
 
-        /// <summary>오른쪽 클릭 · Esc: 옮기기 그만두기 → 고른 것 풀기 → 도구 닫기.</summary>
+        /// <summary>오른쪽 클릭 · Esc: 목적지 찍기 그만두기 → 옮기기 그만두기 → 고른 것 풀기 → 도구 닫기.</summary>
         public static void Back()
         {
             if (GUIUtility.keyboardControl != 0) GUIUtility.keyboardControl = 0;
+            else if (tool.Row >= 0) tool.Row = -1;
             else if (Moving != null)
             {
                 Moving = null;
                 tool.Draft = null;
             }
             else if (Picked != null) Picked = null;
-            else Close();
+            else if (OnSet && sites.Length > 0) LeaveSet();
+            else if (!LineBack() && !FixtureBack()) Close();
         }
 
+        /// <summary>고르고 있던 줄의 목적지를 이 자리로.</summary>
+        public static void Aim(Vector3 at)
+        {
+            var s = Current;
+            if (s != null && tool.Row < s.To.Length)
+            {
+                s.To[tool.Row] = new Dest { Set = true, At = at };
+                if (pane == Pane.List && Moving == null) Route.Again(s);
+                Changed();
+            }
+            tool.Row = -1;
+        }
+
+        /// <summary>놓은 안내판을 고치기로. 새로 놓던 중이어도 바로 넘어감.</summary>
         public static void Pick(Sign s)
         {
+            if (pane != Pane.List) Show(Pane.List);
             Picked = s;
             GUIUtility.keyboardControl = 0;
             changedAt = 0f;
@@ -133,6 +167,7 @@ namespace RoadManager.Signs
             }
             else all.Add(made);
             SignSave.All = all.ToArray();
+            Route.Again(made);
         }
 
         static void Remove(Sign s)
@@ -144,6 +179,7 @@ namespace RoadManager.Signs
             World.Free(s);
             Picked = Moving = null;
             tool.Draft = null;
+            tool.Row = -1;
             Toast.Show("안내판을 지웠어요", ToastKind.Info, "되돌리기", null, () =>
             {
                 var back = new List<Sign>(SignSave.All);
@@ -157,6 +193,11 @@ namespace RoadManager.Signs
         public static void Update()
         {
             bool open = Open;
+            Route.Tick();
+            Lines.Tick();
+            Speeds.Tick();
+            Leds.Tick();
+            if (open && pane == Pane.Flow) Flows.Tick();
             GameUi(open);
             InputBlocker.Begin("RoadManager");
             if (open && !UIView.HasModalInput())
@@ -171,7 +212,8 @@ namespace RoadManager.Signs
             {
                 changedAt = -1f;
                 var s = Current;
-                if (s != null) World.Free(s);
+                if (OnSet) Rewrite();
+                else if (s != null) World.Free(s);
             }
         }
 
@@ -206,12 +248,25 @@ namespace RoadManager.Signs
             if (!Open)
             {
                 menu = panel = default;
+                GUI.depth = 10; // 다른 모드 창 뒤에
+                if (Event.current.type == EventType.Repaint && Setting.Current.RouteMarks && Lines.All.Length > 0 && UIView.GetAView()?.enabled == true)
+                {
+                    Draw.Begin();
+                    RouteMarks();
+                }
                 return;
             }
+            GUI.depth = 0;
             Draw.Begin();
             // 이름은 'rmSign칸번호'
             string name = GUI.GetNameOfFocusedControl();
             focused = !string.IsNullOrEmpty(name) && name.StartsWith(Focus) && int.TryParse(name.Substring(Focus.Length), out int n) ? n : -1;
+            if (OnLines || Setting.Current.RouteMarks) RouteMarks();
+            if (OnLines) LineLabels();
+            else if (OnSet) SetLabels();
+            else if (OnFlow) FlowLabels();
+            LedLabel();
+            if (OnFixture) FixtureLabel();
             Spots();
             Menu();
             Panel();
@@ -234,11 +289,20 @@ namespace RoadManager.Signs
             }
             if (IconButton.Paint(new Rect(MenuW - pad - b, pad, b, b), Icons.Close, "나가기", on: Surface.Kind.Ground)) Close();
             float y = pad + b + Ux.Step8;
-            Head(ref y, "안내판 놓기");
-            Item(ref y, Pane.Guide, IcSign, "국도 안내판", null);
-            Item(ref y, Pane.Highway, IcGantry, "고속도로 안내판", null);
+            Head(ref y, "도로");
+            Item(ref y, Pane.Lines, IcLine, Lines.All.Length.ToString());
+            Item(ref y, Pane.Fixture, IcFixture, FixtureSave.All.Length.ToString());
+            Head(ref y, "안내판");
+            Item(ref y, Pane.Guide, IcSign, null);
+            Item(ref y, Pane.Highway, IcGantry, null);
+            Item(ref y, Pane.Ahead, IcAhead, null);
+            Item(ref y, Pane.Miles, IcMiles, null);
+            Item(ref y, Pane.Set, IcSet, null);
+            Item(ref y, Pane.Led, IcLed, null);
+            Head(ref y, "교통");
+            Item(ref y, Pane.Flow, IcFlow, null);
             Head(ref y, "관리");
-            Item(ref y, Pane.List, IcList, "놓은 안내판", SignSave.All.Length.ToString());
+            Item(ref y, Pane.List, IcList, SignSave.All.Length.ToString());
         }
 
         static void Head(ref float y, string text)
@@ -248,7 +312,7 @@ namespace RoadManager.Signs
             y += Ux.LineCaption + Ux.Step4;
         }
 
-        static void Item(ref float y, Pane p, string icon, string text, string value)
+        static void Item(ref float y, Pane p, string icon, string value)
         {
             var r = new Rect(Ux.Step12, y, MenuW - Ux.Step24, Ux.BtnSmallH);
             y += r.height;
@@ -259,7 +323,7 @@ namespace RoadManager.Signs
                 else if (Draw.Hover(r)) Draw.Round(r, Pal.GroundRaised, Ux.RadiusCtrl);
                 Color ink = on ? Look.PastelInk : Pal.InkTxt;
                 Draw.Icon(icon, new Rect(r.x + Ux.NavPadX, Mathf.Round(r.center.y - Ux.IconM * 0.5f), Ux.IconM, Ux.IconM), ink, 24f, 1.5f);
-                Draw.TextFit(new Rect(r.x + Ux.NavPadX + Ux.IconM + Ux.IconTextGap, r.y, r.width - Ux.Step64, r.height), text, Ux.FontBody, ink, on);
+                Draw.TextFit(new Rect(r.x + Ux.NavPadX + Ux.IconM + Ux.IconTextGap, r.y, r.width - Ux.Step64, r.height), PaneNames[(int)p], Ux.FontBody, ink, on);
                 if (value != null) Draw.Num(new Rect(r.xMax - Ux.NavPadX - Ux.Step40, r.y, Ux.Step40, r.height), value, Ux.FontCaption, on ? Look.PastelInk : Pal.InkSub);
             }
             if (Draw.Button(r) && !on) Show(p);
@@ -272,8 +336,9 @@ namespace RoadManager.Signs
 
         static void Panel()
         {
-            float w = pane == Pane.List && Picked == null ? 296f : 460f, headH = Pad + Ux.LineTitle + Ux.Step4;
-            string title = pane == Pane.Guide ? "국도 안내판" : pane == Pane.Highway ? "고속도로 안내판" : Picked != null ? "안내판 고치기" : "놓은 안내판";
+            bool inner = pane == Pane.List ? Picked != null : OnLines ? line != null : OnFixture && fixPick != null;
+            float w = OnLines || OnFixture ? LineW : pane == Pane.List && Picked == null ? 296f : 460f, headH = Pad + Ux.LineTitle + Ux.Step4;
+            string title = !inner ? PaneNames[(int)pane] : OnFixture ? FixNames[(int)fixPick.Kind] + " 고치기" : !OnLines ? "안내판 고치기" : editing != null ? "노선 고치기" : "노선 긋기";
             float h = Mathf.Min(bodyH, Draw.Height - Pad * 2f - headH);
             panel = new Rect(MenuW + Pad, Pad, w, headH + h);
             if (Draw.Repaint)
@@ -281,11 +346,14 @@ namespace RoadManager.Signs
                 Draw.Box(panel, Pal.GroundCard, Pal.Hairline, Ux.RadiusCard);
                 Draw.TextFit(new Rect(panel.x + Pad, panel.y + Pad, w - Pad * 2f - Ux.BtnSmallH, Ux.LineTitle), title, Ux.FontTitle, Pal.InkTxt, true);
             }
-            if (pane == Pane.List && Picked != null && IconButton.Paint(new Rect(panel.xMax - Ux.Step12 - Ux.BtnSmallH, panel.y + Ux.Step12, Ux.BtnSmallH, Ux.BtnSmallH), Icons.Close, "목록으로"))
+            if (inner && IconButton.Paint(new Rect(panel.xMax - Ux.Step12 - Ux.BtnSmallH, panel.y + Ux.Step12, Ux.BtnSmallH, Ux.BtnSmallH), Icons.Close, "목록으로"))
             {
                 Moving = null;
                 tool.Draft = null;
+                tool.Row = -1;
                 Picked = null;
+                LineList();
+                fixPick = null;
                 return;
             }
             listing = pane == Pane.List && Picked == null;
@@ -296,7 +364,11 @@ namespace RoadManager.Signs
         {
             fy = 0f;
             float w = panel.width - Pad * 2f;
-            if (listing) List(w);
+            if (OnLines) LineBody(w);
+            else if (OnSet) SetBody(w);
+            else if (OnFlow) FlowBody(w);
+            else if (OnFixture) FixtureBody(w);
+            else if (listing) List(w);
             else Form(w);
             if (Draw.Repaint) bodyH = fy + Pad;
         }
@@ -311,8 +383,9 @@ namespace RoadManager.Signs
         {
             var s = Current;
             if (s == null) return;
-            bool gantry = Faces.Gantry(s.Kind), kor = Faces.Korean(s.Kind);
-            Note(w, pane == Pane.List ? "고치면 길 위의 판이 바로 바뀌어요." : gantry ? "길을 누르면 문형이 양쪽 가장자리에 서요." : "길가를 누르면 길 가장자리에 붙어요. 빈 칸은 그리지 않아요.");
+            bool gantry = Faces.Gantry(s.Kind), exit = Faces.Exit(s.Kind);
+            bool led = Faces.Led(s.Kind);
+            Note(w, led && pane != Pane.List ? "고속도로는 문형, 다른 길은 기둥에 달려요." : tool.Row >= 0 ? "지도에서 목적지 길을 누르세요." : Faces.Miles(s.Kind) ? "목적지를 찍으면 도로를 따라 거리를 재요." : pane == Pane.List ? "고치면 길 위의 판이 바로 바뀌어요." : exit ? "고속도로 가장자리를 누르면 서요." : gantry ? "길을 누르면 문형이 양쪽 가장자리에 서요." : "길가를 누르면 길 가장자리에 붙어요. 빈 칸은 그리지 않아요.");
             if (pane != Pane.List)
             {
                 Segmented.In(new Rect(Pad, fy, w, FieldH), Countries, japan ? 1 : 0, out int c, true);
@@ -323,16 +396,31 @@ namespace RoadManager.Signs
                 }
                 fy += FieldH + Ux.Step16;
             }
+            if (led) LedBody(s, w);
+            else Signed(s, w, gantry, exit);
+            if (pane != Pane.List) return;
+            Line(w);
+            Kept(s, w);
+        }
+
+        /// <summary>글을 적는 안내판의 칸들.</summary>
+        static void Signed(Sign s, float w, bool gantry, bool exit)
+        {
             Preview(s, w);
-            var defs = Faces.Defs(s.Kind);
-            for (int i = 0; i < defs.Length;)
+            Rows(s, w);
+            if (gantry)
             {
-                int end = i;
-                while (end < defs.Length && defs[end].Group == defs[i].Group && end - i < 4) end++;
-                bool more = defs[i].Group.EndsWith("둘째") || i > 0 && defs[i - 1].Group == defs[i].Group;
-                Row(s, defs, i, end, more ? "" : defs[i].Group, w, kor);
-                i = end;
+                Line(w);
+                Segmented.In(Labelled("나가는 곳까지 거리", w), Marks, s.Ahead ? 1 : 0, out int c, true);
+                if (c >= 0 && c == 1 != s.Ahead)
+                {
+                    s.Ahead = c == 1;
+                    if (!s.Ahead) s.Distance = 0;
+                    else if (pane == Pane.List) Route.Again(s);
+                    Changed();
+                }
             }
+            if (exit || s.Ahead) Measured(w, "나가는 곳까지", s.Distance > 0 ? s.DistanceText + " · 도로를 따라 잼" : s.Goal.Set ? "바로 앞이라 안 적음" : "나가는 곳을 못 찾았어요");
             if (s.Kind == Kind.KrGuide)
             {
                 Line(w);
@@ -343,18 +431,17 @@ namespace RoadManager.Signs
                     s.Blue = c == 1;
                     Changed();
                 }
-                if (Draw.Repaint)
-                {
-                    Draw.Text(new Rect(Pad, fy, w, FieldH), "교차로까지", Ux.FontBody, Pal.InkTxt);
-                    Draw.Text(new Rect(Pad, fy, w, FieldH), s.Distance > 0 ? s.DistanceText + " · 도로를 따라 잼" : "교차로를 못 찾았어요", Ux.FontBody, Pal.InkSub, false, TextAnchor.MiddleRight);
-                }
-                fy += FieldH + Gap;
+                Measured(w, "교차로까지", s.Distance > 0 ? s.DistanceText + " · 도로를 따라 잼" : "교차로를 못 찾았어요");
             }
-            if (pane != Pane.List) return;
-            Line(w);
+        }
+
+        /// <summary>놓은 것: 옮기기 · 지우기.</summary>
+        static void Kept(Sign s, float w)
+        {
             float half = (w - Gap) * 0.5f;
             if (Button.Paint(new Rect(Pad, fy, half, Ux.BtnH), Moving != null ? "옮기기 그만두기" : "옮기기", Tone.Neutral, default, default, IcMove))
             {
+                tool.Row = -1;
                 if (Moving != null) { Moving = null; tool.Draft = null; }
                 else
                 {
@@ -365,6 +452,38 @@ namespace RoadManager.Signs
             }
             if (Button.Paint(new Rect(Pad + half + Gap, fy, half, Ux.BtnH), "지우기", Tone.Danger, default, default, IcDel)) Remove(s);
             fy += Ux.BtnH;
+            int set = s.Set == 0 ? 0 : SetCount(s.Set);
+            if (set < 2) return;
+            fy += Gap;
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "함께 세운 " + set + "개 모두 지우기", Tone.Danger, default, default, IcDel)) RemoveSet(s.Set);
+            fy += Ux.BtnH;
+        }
+
+        /// <summary>글 칸들(묶음마다 한 줄).</summary>
+        static void Rows(Sign s, float w)
+        {
+            var defs = Faces.Defs(s.Kind);
+            bool kor = Faces.Korean(s.Kind);
+            for (int i = 0; i < defs.Length;)
+            {
+                int end = i;
+                while (end < defs.Length && defs[end].Group == defs[i].Group && end - i < 4) end++;
+                bool more = defs[i].Group.EndsWith("둘째") || i > 0 && defs[i - 1].Group == defs[i].Group;
+                Row(s, defs, i, end, more ? "" : defs[i].Group, w, kor);
+                for (int k = i; k < end; k++)
+                    if (Links.Slot(defs, k) == 3) RoadPick(s, k, w, kor);
+                i = end;
+            }
+        }
+
+        static void Measured(float w, string label, string value)
+        {
+            if (Draw.Repaint)
+            {
+                Draw.Text(new Rect(Pad, fy, w, FieldH), label, Ux.FontBody, Pal.InkTxt);
+                Draw.Text(new Rect(Pad, fy, w, FieldH), value, Ux.FontBody, Pal.InkSub, false, TextAnchor.MiddleRight);
+            }
+            fy += FieldH + Gap;
         }
 
         static void Line(float w)
@@ -386,7 +505,7 @@ namespace RoadManager.Signs
         {
             const float LabelW = 88f;
             if (Draw.Repaint && label.Length > 0) Draw.TextFit(new Rect(Pad, fy, LabelW - Ux.Step4, FieldH), label, Ux.FontBody, Pal.InkTxt);
-            float Share(Field f) => f == Field.Number ? 0.5f : f is Field.Route or Field.Side ? 0.85f : 1.1f;
+            float Share(Field f) => f == Field.Number ? 0.5f : f is Field.Route or Field.Side or Field.Turn ? 0.85f : 1.1f;
             float all = 0f, x = Pad + LabelW, room = w - LabelW - Gap * (to - from - 1);
             for (int i = from; i < to; i++) all += Share(defs[i].Type);
             for (int i = from; i < to; i++)
@@ -395,21 +514,42 @@ namespace RoadManager.Signs
                 var r = new Rect(x, fy, Mathf.Round(room * Share(defs[i].Type) / Mathf.Max(all, 2.2f)), FieldH);
                 x = r.xMax + Gap;
                 int at = i;
-                if (defs[i].Type is Field.Route or Field.Side)
+                if (defs[i].Type == Field.Place)
                 {
-                    bool side = defs[i].Type == Field.Side;
-                    string[] names = side ? Sides : kor ? KrRoutes : JpRoutes, keys = side ? SideKeys : kor ? KrRouteKeys : JpRouteKeys;
+                    int row = i / (defs.Length / s.To.Length);
+                    var t = s.To[row];
+                    bool on = tool.Row == row;
+                    if (Button.Paint(r, on ? "찍는 중" : !t.Set ? "목적지" : t.Distance > 0 ? Sign.Far(t.Distance) : "못 잼", on ? Tone.Primary : Tone.Neutral, default, default, tip: "목적지 찍기")) tool.Row = on ? -1 : row;
+                    continue;
+                }
+                if (defs[i].Type is Field.Route or Field.Side or Field.Turn)
+                {
+                    bool side = defs[i].Type == Field.Side, turn = defs[i].Type == Field.Turn;
+                    string[] names = side ? Sides : turn ? Turns : kor ? KrRoutes : JpRoutes, keys = side ? SideKeys : turn ? TurnKeys : kor ? KrRouteKeys : JpRouteKeys;
                     int cur = Mathf.Max(0, Array.IndexOf(keys, s.Text[i]));
+                    var lines = side || turn ? noLines : Suiting(kor, 2);
+                    if (lines.Length > 0)
+                    {
+                        int tied = Array.FindIndex(lines, l => l.Id == s.Link[at]);
+                        if (tied >= 0) cur = names.Length + tied;
+                        names = With(names, lines);
+                    }
                     Select.In(r, names[cur], null, names, null, cur, k =>
                     {
-                        s.Text[at] = keys[k];
+                        if (k >= keys.Length) Links.Tie(s, at, lines[k - keys.Length]);
+                        else
+                        {
+                            Links.Untie(s, at);
+                            s.Text[at] = keys[k];
+                        }
                         Changed();
-                    }, tip: side ? "가는 쪽" : "노선 종류");
+                    }, tip: side ? "가는 쪽" : turn ? "화살표" : "노선 종류");
                     continue;
                 }
                 string was = s.Text[i], now = Textfield.In(r, was, defs[i].Type == Field.Number ? 4 : defs[i].Type == Field.Roman ? 32 : 20, defs[i].Name, name: Focus + i, font: Ux.FontBody);
                 if (now == was) continue;
                 s.Text[i] = Clean(now);
+                Links.Untie(s, i);
                 Changed();
             }
             fy += FieldH + Gap;
@@ -430,30 +570,43 @@ namespace RoadManager.Signs
         static void Preview(Sign s, float w)
         {
             if (Faces.Gantry(s.Kind)) return; // 문형은 길 위의 판에서 바로 보임
-            var p = s.Kind == Kind.KrGuide ? Faces.KrGuide(s.Text, s.Blue, s.DistanceText) : Faces.JpGuide(s.Text);
-            float wide = s.Kind == Kind.KrGuide ? w : Mathf.Min(w, 220f * p.W / p.H);
-            var r = new Rect(Pad + Mathf.Round((w - wide) * 0.5f), fy, wide, Mathf.Round(p.Tall(wide)));
-            fy += r.height + Ux.Step16;
+            var all = SignModel.Mast(s, float.MaxValue);
+            Rect m = Extent(all[0]);
+            foreach (var p in all)
+            {
+                var q = Extent(p);
+                m = Rect.MinMaxRect(Mathf.Min(m.x, q.x), Mathf.Min(m.y, q.y), Mathf.Max(m.xMax, q.xMax), Mathf.Max(m.yMax, q.yMax));
+            }
+            float k = Mathf.Min(w / m.width, 220f / m.height), left = Pad + Mathf.Round((w - m.width * k) * 0.5f), top = fy;
+            fy += Mathf.Round(m.height * k) + Ux.Step16;
             if (!Draw.Repaint) return;
-            string key = (int)s.Kind + (s.Blue ? "b" : "g") + s.DistanceText + "\n" + string.Join("\n", s.Text) + "\n" + Mathf.RoundToInt(wide * Draw.S);
+            string key = (int)s.Kind + (s.Blue ? "b" : "g") + s.DistanceText + "\n" + string.Join("\n", s.Text) + "\n" + Mathf.RoundToInt(k * 100f * Draw.S);
+            foreach (var t in s.To) key += "\n" + t.Distance;
             if (key != previewKey)
             {
                 previewKey = key;
-                previewPaint = SignModel.Paint(p, Faces.Korean(s.Kind), Mathf.RoundToInt(wide * Draw.S));
-                if (preview != null && (preview.width != previewPaint.W || preview.height != previewPaint.H))
-                {
-                    UnityEngine.Object.Destroy(preview);
-                    preview = null;
-                }
-                if (preview == null) preview = SignModel.Picture(previewPaint, true);
-                else SignModel.Fill(preview, previewPaint, true);
+                DropPreview();
+                previewPaint = Array.ConvertAll(all, p => SignModel.Paint(p.Plate, Faces.Korean(s.Kind), Mathf.RoundToInt(p.Width * k * Draw.S)));
+                preview = Array.ConvertAll(previewPaint, p => SignModel.Picture(p, true));
             }
-            Draw.Image(r, preview, 1f, ScaleMode.StretchToFill);
-            if (focused >= 0 && previewPaint.Spots.TryGetValue(focused, out var q))
+            for (int i = 0; i < all.Length; i++)
             {
-                float k = r.width / p.W;
-                Here(Rect.MinMaxRect(r.x + q[0] * k, r.y + q[1] * k, r.x + q[2] * k, r.y + q[3] * k), r.y);
+                var q = Extent(all[i]);
+                var r = new Rect(left + (q.x - m.x) * k, top + (m.yMax - q.yMax) * k, q.width * k, q.height * k);
+                Draw.Image(r, preview[i], 1f, ScaleMode.StretchToFill);
+                if (focused < 0 || !previewPaint[i].Spots.TryGetValue(focused, out var h)) continue;
+                float u = r.width / all[i].Plate.W;
+                Here(Rect.MinMaxRect(r.x + h[0] * u, r.y + h[1] * u, r.x + h[2] * u, r.y + h[3] * u), r.y);
             }
+        }
+
+        /// <summary>판이 차지하는 자리(m, 위가 +).</summary>
+        static Rect Extent(SignModel.Panel p) => new(p.X - p.Width * 0.5f, p.Y, p.Width, p.Plate.Tall(p.Width));
+
+        static void DropPreview()
+        {
+            foreach (var t in preview) UnityEngine.Object.Destroy(t);
+            preview = new Texture2D[0];
         }
 
         /// <summary>고치는 곳: 노란 테두리와 이름표.</summary>
@@ -473,13 +626,26 @@ namespace RoadManager.Signs
         static void Spots()
         {
             if (!Draw.Repaint || focused < 0) return;
-            var s = Current;
             var cam = Camera.main;
-            if (s?.Model == null || cam == null || pane != Pane.List && !tool.Placed) return;
+            if (cam == null) return;
+            if (!OnSet)
+            {
+                if (pane == Pane.List || tool.Placed) Spots(cam, Current, focused);
+                return;
+            }
+            // 한 벌은 이 글이 들어가는 판마다
+            foreach (var site in sites)
+                for (int i = 0; site.Sign != null && !off[FormAt, site.No] && i < site.Map.Length; i++)
+                    if (site.Map[i] == focused) Spots(cam, site.Sign, i);
+        }
+
+        static void Spots(Camera cam, Sign s, int field)
+        {
+            if (s?.Model == null) return;
             var turn = Quaternion.Euler(0f, s.Yaw, 0f);
             foreach (var p in s.Model.Panels)
             {
-                if (!p.Spots.TryGetValue(focused, out var q)) continue;
+                if (!p.Spots.TryGetValue(field, out var q)) continue;
                 float k = p.Width / p.Plate.W, tall = p.Plate.Tall(p.Width);
                 Vector2 lo = Vector2.one * float.MaxValue, hi = Vector2.one * float.MinValue;
                 float top = float.MaxValue;
@@ -514,7 +680,7 @@ namespace RoadManager.Signs
                 {
                     if (Draw.Hover(r)) Draw.Round(r, Pal.GroundRaised, Ux.RadiusCtrl);
                     Draw.TextFit(new Rect(Pad, r.y + Gap, w, Ux.LineBody), s.Title, Ux.FontBody, Pal.InkTxt);
-                    Draw.Text(new Rect(Pad, r.y + Gap + Ux.LineBody, w, Ux.LineCaption), (Faces.Korean(s.Kind) ? "한국 " : "일본 ") + (Faces.Gantry(s.Kind) ? "고속도로" : "국도"), Ux.FontCaption, Pal.InkSub);
+                    Draw.Text(new Rect(Pad, r.y + Gap + Ux.LineBody, w, Ux.LineCaption), (Faces.Korean(s.Kind) ? "한국 " : "일본 ") + (Faces.Led(s.Kind) ? "전광판" : s.Kind >= Kind.KrOut ? SmallNames[s.Kind - Kind.KrOut] : PaneNames[(int)s.Kind / 2]) + (s.Set != 0 ? " · 한 벌" : ""), Ux.FontCaption, Pal.InkSub);
                 }
                 if (!Draw.Button(r)) continue;
                 Pick(s);
@@ -534,9 +700,9 @@ namespace RoadManager.Signs
     /// <summary>놓은 안내판과 대어 보는 안내판을 프레임마다 그림. 새 모양은 한 프레임에 하나씩 만듦.</summary>
     internal static class World
     {
-        const float NearDistance = 160f, FarDistance = 1600f;
+        const float NearDistance = 160f, FarDistance = 1600f, PostDistance = 500f;
 
-        static readonly MaterialPropertyBlock block = new();
+        static readonly MaterialPropertyBlock block = new(), lit = new();
         static readonly Plane[] planes = new Plane[6];
         static int layer = -1, busyAt;
         static bool failed;
@@ -550,11 +716,21 @@ namespace RoadManager.Signs
             block.Clear();
             block.SetColor(props.ID_Color, Color.white);
             block.SetVector(props.ID_ObjectIndex, RenderManager.DefaultColorLocation);
+            // z = 빛남(게임 소품이 켜진 등에 주는 값)
+            var on = RenderManager.DefaultColorLocation;
+            on.z = 1f;
+            lit.Clear();
+            lit.SetColor(props.ID_Color, Color.white);
+            lit.SetVector(props.ID_ObjectIndex, on);
             var eye = cam.transform.position;
             bool built = false;
             foreach (var s in SignSave.All)
                 if (s != Editor.Moving || tool == null || !tool.Placed) One(s, eye, ref built);
+            for (int i = 0; Editor.Ghost(i, out var ghost); i++)
+                if (ghost != null) One(ghost, eye, ref built);
+            foreach (var s in Posts.All) One(s, eye, ref built, PostDistance);
             if (open && tool != null && tool.Draft != null && tool.Placed) One(tool.Draft, eye, ref built);
+            Fences.Draw(eye, layer, block);
             if (built) busyAt = Time.frameCount;
             else if (busyAt != 0 && !open && Time.frameCount - busyAt > 600)
             {
@@ -563,10 +739,10 @@ namespace RoadManager.Signs
             }
         }
 
-        static void One(Sign s, Vector3 eye, ref bool built)
+        static void One(Sign s, Vector3 eye, ref bool built, float seen = FarDistance)
         {
             float d = (s.At - eye).magnitude;
-            if (d > FarDistance) return;
+            if (d > seen) return;
             if (s.Model != null && !s.Model.Fits(s))
             {
                 Free(s);
@@ -586,8 +762,25 @@ namespace RoadManager.Signs
                     return;
                 }
             }
-            s.Model.Draw(s.At, Quaternion.Euler(0f, s.Yaw, 0f), d < NearDistance, layer, block);
+            if (Faces.Led(s.Kind))
+            {
+                try
+                {
+                    var face = Leds.Picture(s.Kind, Leds.Turn(s));
+                    if (face != null) s.Model.Screen(face);
+                }
+                catch (Exception e)
+                {
+                    failed = true;
+                    CSModernLog.Exception(e, "전광판 화면 그리기 · 이 도시에서는 안내판을 그리지 않음(저장은 그대로)");
+                    return;
+                }
+            }
+            s.Model.Draw(s.At, Quaternion.Euler(0f, s.Yaw, 0f), d < NearDistance, layer, block, lit);
         }
+
+        /// <summary>글꼴을 읽음: 한동안 안 쓰면 Draw 가 버림.</summary>
+        public static void Busy() => busyAt = Time.frameCount;
 
         public static void Free(Sign s)
         {
@@ -598,6 +791,7 @@ namespace RoadManager.Signs
         public static void Reset()
         {
             foreach (var s in SignSave.All) Free(s);
+            Leds.Clear();
             SignModel.Release();
             busyAt = 0;
             failed = false;

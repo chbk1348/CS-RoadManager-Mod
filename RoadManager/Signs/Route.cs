@@ -1,0 +1,316 @@
+using System;
+using System.Collections.Generic;
+using ColossalFramework;
+using CSModernUX;
+using RoadManager.Roads;
+using UnityEngine;
+
+namespace RoadManager.Signs
+{
+    /// <summary>
+    /// 목적지까지 도로를 따라 잰 가장 짧은 거리(일방통행을 지킴). 목적지에서 거꾸로 퍼져 나가며 한 번만 재 두면 어느 자리에서든 바로 읽음.
+    /// 큰 도시에서 멈칫하지 않게 프레임마다 조금씩 나아감. 메인 스레드 전용.
+    /// shortcut: 교차로의 회전 금지는 보지 않음, 거리가 틀리다는 말이 나오면 차로 연결까지 볼 것.
+    /// </summary>
+    internal sealed class Route
+    {
+        struct Item { public float Far; public ushort Node; }
+
+        readonly NetNode[] nodes;
+        readonly NetSegment[] segs;
+        /// <summary>구간이 열린 쪽: 1 = 시작 → 끝, 2 = 끝 → 시작.</summary>
+        readonly Func<ushort, int> ways;
+        readonly float[] far;
+        /// <summary>그 교차로에서 목적지로 가려고 들어서는 구간.</summary>
+        readonly ushort[] next;
+        readonly List<Item> heap = new();
+        ushort goal;
+        float goalAt;
+        Vector3 to;
+        int used;
+
+        /// <summary>goal 구간의 goalAt(0 = 시작, 1 = 끝) 자리가 목적지.</summary>
+        internal Route(NetNode[] nodes, NetSegment[] segs, Func<ushort, int> ways, ushort goal, float goalAt)
+        {
+            this.nodes = nodes;
+            this.segs = segs;
+            this.ways = ways;
+            far = new float[nodes.Length];
+            next = new ushort[nodes.Length];
+            Restart(goal, goalAt);
+        }
+
+        /// <summary>목적지를 바꿔 처음부터 다시 잼(배열을 다시 씀).</summary>
+        internal void Restart(ushort goal, float goalAt)
+        {
+            this.goal = goal;
+            this.goalAt = goalAt;
+            heap.Clear();
+            for (int i = 0; i < far.Length; i++) far[i] = float.MaxValue;
+            int w = ways(goal);
+            if ((w & 1) != 0) Reach(segs[goal].m_startNode, goalAt * segs[goal].m_averageLength, goal);
+            if ((w & 2) != 0) Reach(segs[goal].m_endNode, (1f - goalAt) * segs[goal].m_averageLength, goal);
+        }
+
+        void Reach(ushort node, float d, ushort by)
+        {
+            if (node == 0 || d >= far[node]) return;
+            far[node] = d;
+            next[node] = by;
+            int i = heap.Count;
+            heap.Add(default);
+            for (int up; i > 0 && heap[up = (i - 1) / 2].Far > d; i = up) heap[i] = heap[up];
+            heap[i] = new Item { Far = d, Node = node };
+        }
+
+        Item Pop()
+        {
+            var top = heap[0];
+            var last = heap[heap.Count - 1];
+            heap.RemoveAt(heap.Count - 1);
+            int n = heap.Count, i = 0;
+            if (n == 0) return top;
+            for (int k; (k = i * 2 + 1) < n; i = k)
+            {
+                if (k + 1 < n && heap[k + 1].Far < heap[k].Far) k++;
+                if (heap[k].Far >= last.Far) break;
+                heap[i] = heap[k];
+            }
+            heap[i] = last;
+            return top;
+        }
+
+        internal bool Done => heap.Count == 0;
+
+        /// <summary>교차로를 많아야 budget 곳 더 잼. 돌려주는 값 = 남은 몫.</summary>
+        internal int Step(int budget)
+        {
+            for (; budget > 0 && heap.Count > 0; budget--)
+            {
+                var it = Pop();
+                if (it.Far > far[it.Node]) continue;
+                for (int k = 0; k < 8; k++)
+                {
+                    ushort s = nodes[it.Node].GetSegment(k);
+                    if (s == 0) continue;
+                    bool end = segs[s].m_endNode == it.Node;
+                    if ((ways(s) & (end ? 1 : 2)) != 0) Reach(end ? segs[s].m_startNode : segs[s].m_endNode, it.Far + segs[s].m_averageLength, s);
+                }
+            }
+            return budget;
+        }
+
+        /// <summary>이 구간의 at 자리에서 toEnd 쪽으로 갈 때 목적지까지(m). 0 = 이어지지 않거나 되돌아가야 함, −1 = 아직 재는 중.</summary>
+        internal float From(ushort seg, float at, bool toEnd)
+        {
+            float len = segs[seg].m_averageLength, ahead = toEnd ? goalAt - at : at - goalAt;
+            if (seg == goal && ahead >= 0f) return Mathf.Max(1f, ahead * len);
+            ushort node = toEnd ? segs[seg].m_endNode : segs[seg].m_startNode;
+            // 남은 것이 모두 더 멀면 이 값은 이미 굳음
+            if (!Done && heap[0].Far < far[node]) return -1f;
+            return far[node] == float.MaxValue || next[node] == seg ? 0f : (toEnd ? 1f - at : at) * len + far[node];
+        }
+
+        /// <summary>열린 쪽(ways) 가운데 가까운 쪽으로 목적지까지. 돌려주는 값은 From 과 같음.</summary>
+        internal float Best(ushort seg, float at, int ways, out bool toEnd)
+        {
+            float a = (ways & 1) != 0 ? From(seg, at, true) : 0f, b = (ways & 2) != 0 ? From(seg, at, false) : 0f;
+            toEnd = a > 0f && (b <= 0f || a <= b);
+            // 같은 구간에서 바로 앞이면 다른 쪽은 볼 것도 없음
+            if (seg == goal && (toEnd ? goalAt >= at : b > 0f && at >= goalAt)) return toEnd ? a : b;
+            return a < 0f || b < 0f ? -1f : toEnd ? a : b;
+        }
+
+        /// <summary>From 이 0 보다 큰 자리에서 목적지까지 지나는 구간들(첫 구간과 목적지 구간 포함).</summary>
+        internal List<Step> Path(ushort seg, float at, bool toEnd)
+        {
+            var path = new List<Step> { new Step { Seg = seg, ToEnd = toEnd } };
+            if (seg == goal && (toEnd ? goalAt - at : at - goalAt) >= 0f) return path;
+            ushort node = toEnd ? segs[seg].m_endNode : segs[seg].m_startNode;
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                ushort s = next[node];
+                bool on = segs[s].m_startNode == node;
+                path.Add(new Step { Seg = s, ToEnd = on });
+                if (s == goal) break;
+                node = on ? segs[s].m_endNode : segs[s].m_startNode;
+            }
+            return path;
+        }
+
+        // ---------------- 도시의 도로로 재기
+
+        const int Budget = 1500, Keep = 8;
+        /// <summary>도로를 고친 뒤 이만큼(초) 잠잠하면 다시 잼.</summary>
+        const float Calm = 5f;
+
+        static readonly List<Route> known = new();
+        static readonly List<Sign> jobs = new();
+        static int roads = -1;
+        static float changedAt = -1f;
+
+        /// <summary>자동차가 이 구간을 지나는 쪽: 1 = 시작 → 끝, 2 = 끝 → 시작.</summary>
+        internal static int Ways(ushort id)
+        {
+            ref var s = ref Singleton<NetManager>.instance.m_segments.m_buffer[id];
+            var info = s.Info;
+            if ((s.m_flags & NetSegment.Flags.Created) == 0 || info == null || info.m_netAI is not RoadBaseAI || info.m_lanes == null) return 0;
+            int w = 0;
+            foreach (var l in info.m_lanes)
+            {
+                if (!SignTool.Car(l)) continue;
+                if ((l.m_finalDirection & NetInfo.Direction.Forward) != 0) w |= 1;
+                if ((l.m_finalDirection & NetInfo.Direction.Backward) != 0) w |= 2;
+            }
+            return (s.m_flags & NetSegment.Flags.Invert) == 0 ? w : (w & 1) << 1 | w >> 1;
+        }
+
+        internal static float Along(ushort seg, Vector3 p)
+        {
+            var net = Singleton<NetManager>.instance;
+            ref var s = ref net.m_segments.m_buffer[seg];
+            float a = SignTool.Flat(net.m_nodes.m_buffer[s.m_startNode].m_position, p), b = SignTool.Flat(net.m_nodes.m_buffer[s.m_endNode].m_position, p);
+            return a + b < 0.01f ? 0f : a / (a + b);
+        }
+
+        /// <summary>이 자리를 지나는 구간(가운데 선이 가장 가까운 것). 나란한 길 사이에서도 찍은 길을 그대로 찾음. 없으면 0.</summary>
+        internal static ushort On(Vector3 p)
+        {
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            ushort best = 0;
+            float min = float.MaxValue;
+            SignTool.Around(p);
+            foreach (ushort id in SignTool.around)
+            {
+                float d = Vector3.Distance(b[id].GetClosestPosition(p), p);
+                if (d >= min || d > b[id].Info.m_halfWidth + 12f || Ways(id) == 0) continue;
+                min = d;
+                best = id;
+            }
+            return best;
+        }
+
+        static Route To(Vector3 to)
+        {
+            Route r = null, old = null;
+            foreach (var k in known)
+            {
+                if (k.to == to) r = k;
+                if (old == null || k.used < old.used) old = k;
+            }
+            if (r == null)
+            {
+                ushort seg = On(to);
+                if (seg == 0) return null;
+                if (known.Count >= Keep) known.Remove(old);
+                var net = Singleton<NetManager>.instance;
+                r = new Route(net.m_nodes.m_buffer, net.m_segments.m_buffer, Ways, seg, Along(seg, to)) { to = to };
+                known.Add(r);
+            }
+            r.used = Time.frameCount;
+            return r;
+        }
+
+        /// <summary>목적지마다 거리를 적음. 아직 재는 중인 것이 있으면 false.</summary>
+        internal static bool Fill(Sign s, ushort seg, Vector3 at, bool toEnd)
+        {
+            bool all = true;
+            if (s.Goal.Set && (Faces.Exit(s.Kind) || s.Ahead))
+            {
+                float d = To(s.Goal.At)?.From(seg, Along(seg, at), toEnd) ?? 0f;
+                // 갈라지는 곳 바로 앞의 판에는 거리를 안 적음(출구점)
+                if (d < 0f) all = false;
+                else s.Distance = d < 100f ? 0 : SignTool.Round(d);
+            }
+            for (int i = 0; i < s.To.Length; i++)
+            {
+                if (!s.To[i].Set) continue;
+                float d = To(s.To[i].At)?.From(seg, Along(seg, at), toEnd) ?? 0f;
+                if (d < 0f) all = false;
+                else s.To[i].Distance = d > 0f ? SignTool.Round(d) : 0;
+            }
+            return all;
+        }
+
+        /// <summary>놓은 안내판의 거리를 다시 잼(차례가 오면).</summary>
+        internal static void Again(Sign s)
+        {
+            if ((s.To.Length > 0 || s.Ahead || s.Distance > 0) && !jobs.Contains(s)) jobs.Add(s);
+        }
+
+        /// <summary>모두 다시 잼: 도구를 열 때 · 도로가 바뀌었을 때.</summary>
+        internal static void AgainAll()
+        {
+            known.Clear();
+            foreach (var s in SignSave.All) Again(s);
+        }
+
+        internal static void Clear()
+        {
+            known.Clear();
+            jobs.Clear();
+            roads = -1;
+            changedAt = -1f;
+        }
+
+        /// <summary>프레임마다: 도로가 바뀌었는지 보고, 재던 것을 조금 더 잼.</summary>
+        internal static void Tick()
+        {
+            try
+            {
+                var net = Singleton<NetManager>.instance;
+                int now = net.m_segmentCount * 31 + net.m_nodeCount;
+                if (now != roads)
+                {
+                    if (roads != -1) changedAt = Time.realtimeSinceStartup;
+                    roads = now;
+                }
+                if (changedAt >= 0f && Time.realtimeSinceStartup - changedAt > Calm)
+                {
+                    changedAt = -1f;
+                    AgainAll();
+                    Lines.SolveAll();
+                }
+                int left = Budget;
+                foreach (var r in known) left = r.Step(left);
+                if (jobs.Count > 0 && (Array.IndexOf(SignSave.All, jobs[0]) < 0 || Measure(jobs[0]))) jobs.RemoveAt(0);
+            }
+            catch (Exception e)
+            {
+                Clear();
+                CSModernLog.Exception(e, "안내판 거리 재기 · 적힌 거리를 그대로 둠");
+            }
+        }
+
+        /// <summary>세워 둔 자리의 도로를 찾아 다시 잼. 도로가 없어졌으면 적힌 거리를 그대로 둠.</summary>
+        static bool Measure(Sign s)
+        {
+            if (!Road(s, out ushort seg, out var mid, out bool toEnd)) return true;
+            s.Distance = SignTool.Ahead(s, seg, mid, toEnd);
+            return Fill(s, seg, mid, toEnd);
+        }
+
+        /// <summary>세워 둔 안내판이 보는 도로와 그 자리 · 차가 가는 쪽.</summary>
+        internal static bool Road(Sign s, out ushort best, out Vector3 mid, out bool toEnd)
+        {
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            var go = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.forward;
+            best = 0;
+            float min = float.MaxValue;
+            toEnd = false;
+            mid = Vector3.zero;
+            SignTool.Around(s.At);
+            foreach (ushort id in SignTool.around)
+            {
+                b[id].GetClosestPositionAndDirection(s.At, out var q, out var dir);
+                float along = Vector3.Dot(dir, go), d = SignTool.Flat(q, s.At);
+                if (d >= min || d > b[id].Info.m_halfWidth + 3f || Mathf.Abs(q.y - s.At.y) > 6f || Mathf.Abs(along) < 0.9f || (Ways(id) & (along > 0f ? 1 : 2)) == 0) continue;
+                min = d;
+                best = id;
+                toEnd = along > 0f;
+                mid = q;
+            }
+            return best != 0;
+        }
+    }
+}

@@ -1,0 +1,524 @@
+using System;
+using System.Collections.Generic;
+using ColossalFramework;
+using CSModernUX;
+using RoadManager.Roads;
+using UnityEngine;
+using Ux = CSModernUX.CSModernDesign;
+
+namespace RoadManager.Signs
+{
+    /// <summary>
+    /// 노선 화면(같은 캔버스의 '노선 긋기' · '노선 목록'): 도로를 눌러 노선을 긋고, 목록에서 고치고 지움.
+    /// 다 그은 노선은 선을 보이지 않고 길 위에 마크와 번호만 띄움. 선은 긋는 중 · 고른 노선에만.
+    /// </summary>
+    internal static partial class Editor
+    {
+        const float LineW = 352f;
+        const string IcLine = "M6 19a2 2 0 1 0 0-4a2 2 0 0 0 0 4M18 9a2 2 0 1 0 0-4a2 2 0 0 0 0 4M8 17h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6";
+
+        static readonly string[] KindNames = { "고속도로", "국도", "지방도" }, PointNames = { "시작", "지나갈 점", "끝" };
+        static readonly Line[] noLines = new Line[0];
+
+        /// <summary>긋거나 고치는 중인 것(사본) · 고치기 전의 것(새로 긋는 중이면 null) · 목록에서 고른 것.</summary>
+        static Line line, editing, chosen;
+        static readonly List<Vector3[]> undo = new();
+        static bool aimed;
+        static Vector3 aim;
+
+        internal static bool OnLines => Open && pane == Pane.Lines;
+
+        internal static Line Drawing => line;
+
+        static void LeaveLines()
+        {
+            line = editing = chosen = null;
+            undo.Clear();
+            aimed = false;
+            counted = null;
+        }
+
+        static void DropBadges()
+        {
+            foreach (var t in badges.Values)
+                if (t != null) UnityEngine.Object.Destroy(t);
+            badges.Clear();
+        }
+
+        /// <summary>긋던 것을 버리고 목록으로.</summary>
+        static void LineList()
+        {
+            if (line == null) return;
+            chosen = editing;
+            line = editing = null;
+            undo.Clear();
+            GUIUtility.keyboardControl = 0;
+        }
+
+        /// <summary>오른쪽 클릭 · Esc: 마지막에 한 일 되돌리기 → 긋기 그만두기 → 고른 것 풀기.</summary>
+        static bool LineBack()
+        {
+            if (!OnLines) return false;
+            if (line != null && undo.Count > 0)
+            {
+                line.Points = undo[undo.Count - 1];
+                undo.RemoveAt(undo.Count - 1);
+                Solve();
+            }
+            else if (line != null) LineList();
+            else if (chosen != null) chosen = null;
+            else return false;
+            return true;
+        }
+
+        static void Begin(Line from)
+        {
+            editing = from;
+            line = from != null ? from.Copy() : new Line { Japan = japan };
+            undo.Clear();
+            GUIUtility.keyboardControl = 0;
+        }
+
+        static void Solve()
+        {
+            line.Solved = false;
+            Lines.Solve(line, true);
+        }
+
+        /// <summary>도구에서 프레임마다: 커서가 가리키는 길. 긋는 중이면 점을 더하고, 아니면 그 길의 노선을 고름.</summary>
+        internal static void AimLine(ushort seg, Vector3 hit, bool click)
+        {
+            aimed = line != null && seg != 0 && Route.Ways(seg) != 0;
+            if (aimed) aim = Singleton<NetManager>.instance.m_segments.m_buffer[seg].GetClosestPosition(hit);
+            if (!click) return;
+            if (line == null)
+            {
+                Line other = null;
+                foreach (var l in Lines.All)
+                    if (l != chosen && (On(l.There, seg) || On(l.Back, seg))) other = l;
+                if (other != null) chosen = other;
+                return;
+            }
+            if (!aimed)
+            {
+                Toast.Show(seg == 0 ? "길에서 멀어요" : "차가 다니지 않는 길이에요", ToastKind.Info);
+                return;
+            }
+            foreach (var p in line.Points)
+                if (Vector3.Distance(p, aim) < 8f) return;
+            undo.Add(line.Points);
+            line.Points = Lines.Insert(line.Points, aim);
+            Solve();
+        }
+
+        static bool On(Path p, ushort seg)
+        {
+            foreach (var s in p.Steps)
+                if (s.Seg == seg) return true;
+            return false;
+        }
+
+        static void Commit()
+        {
+            line.Id = editing != null ? editing.Id : Lines.Next++;
+            var all = new List<Line>(Lines.All);
+            int i = editing != null ? all.IndexOf(editing) : -1;
+            if (i >= 0) all[i] = line;
+            else all.Add(line);
+            Lines.All = all.ToArray();
+            Links.Refresh(line);
+            foreach (var f in forms)
+                if (f != null) Links.Refresh(f, line);
+            Lines.Changed();
+            chosen = line;
+            line = editing = null;
+            undo.Clear();
+            GUIUtility.keyboardControl = 0;
+        }
+
+        static void Remove(Line l)
+        {
+            var all = new List<Line>(Lines.All);
+            int at = all.IndexOf(l);
+            all.Remove(l);
+            Lines.All = all.ToArray();
+            Lines.Changed();
+            chosen = null;
+            // 안내판의 글은 남고 연결만 끊음
+            var tied = new List<KeyValuePair<Sign, int>>();
+            foreach (var s in SignSave.All)
+                for (int i = 0; i < s.Link.Length; i++)
+                    if (s.Link[i] == l.Id)
+                    {
+                        s.Link[i] = 0;
+                        tied.Add(new KeyValuePair<Sign, int>(s, i));
+                    }
+            foreach (var f in forms)
+                for (int i = 0; f != null && i < f.Link.Length; i++)
+                    if (f.Link[i] == l.Id) f.Link[i] = 0;
+            Toast.Show("노선을 지웠어요", ToastKind.Info, "되돌리기", null, () =>
+            {
+                var back = new List<Line>(Lines.All);
+                back.Insert(Mathf.Clamp(at, 0, back.Count), l);
+                Lines.All = back.ToArray();
+                foreach (var t in tied) t.Key.Link[t.Value] = l.Id;
+                Lines.Solve(l);
+                Lines.Changed();
+            });
+        }
+
+        // ---------------- 지도
+
+        internal static void LineOverlay(RenderManager.CameraInfo cam)
+        {
+            var hot = line ?? chosen;
+            if (hot != null)
+            {
+                float w = MapStroke.Width(3f, 24f);
+                int n = 0;
+                foreach (var c in hot.Shown)
+                    if (cam.Intersect(c.GetBounds())) n++;
+                // 조각이 많이 보이면(멀리서 긴 노선) 테두리를 빼 그리는 수를 줄임
+                if (n < 200)
+                    foreach (var c in hot.Shown)
+                        if (cam.Intersect(c.GetBounds())) MapStroke.Curve(cam, c, MapStroke.Halo(Pal.MapArea), MapStroke.HaloWidth(w));
+                foreach (var c in hot.Shown)
+                    if (cam.Intersect(c.GetBounds())) MapStroke.Curve(cam, c, Pal.MapArea, w);
+            }
+            if (aimed) CSModernUX.Marks.Ring(cam, Pal.MapArea, aim, CSModernUX.Marks.Tier.L);
+        }
+
+        static readonly Dictionary<string, Texture2D> badges = new();
+        static readonly List<Rect> placed = new();
+
+        /// <summary>노선 표시 그림(도안이 없으면 null).</summary>
+        static Texture2D Badge(Line l)
+        {
+            string key = (l.Japan ? "j" : "k") + (int)l.Kind + l.No + (l.Japan && l.Kind == LineKind.Highway ? "\n" + l.Name + "\n" + l.Roman : "");
+            if (badges.TryGetValue(key, out var t)) return t;
+            // 글자를 칠 때마다 새 그림이 생기므로 넘치면 비움
+            if (badges.Count > 64) DropBadges();
+            World.Busy();
+            var p = Faces.Badge(l);
+            return badges[key] = p == null ? null : SignModel.Clear(p, !l.Japan, p.W > 100f ? 256 : 128);
+        }
+
+        /// <summary>길 위에 노선 마크와 번호. 멀수록 드문드문, 겹치는 것은 뺌.</summary>
+        static void RouteMarks()
+        {
+            var cam = Camera.main;
+            if (!Draw.Repaint || cam == null) return;
+            const float Tall = 34f;
+            placed.Clear();
+            var eye = cam.transform.position;
+            for (var kind = LineKind.Highway; kind <= LineKind.Local; kind++)
+                foreach (var l in Lines.All)
+                {
+                    if (l.Kind != kind || l == editing || l == chosen) continue;
+                    for (int i = 0; i < l.Marks.Length; i++)
+                    {
+                        // 화면에서 300px 쯤 떨어지게 둘 · 넷 · 여덟째마다. 카메라가 움직여도 자리는 그대로
+                        int each = 1;
+                        for (float d = Vector3.Distance(eye, l.Marks[i]); each * Lines.MarkEvery < d * 0.35f; each *= 2) { }
+                        if (i % each != (l.Marks.Length > each ? each / 2 : l.Marks.Length / 2)) continue;
+                        var s = cam.WorldToScreenPoint(l.Marks[i]);
+                        if (s.z <= 0f || !Open && Draw.IsOccludedByGame(s)) continue;
+                        if (l.Tag == null || l.Drawn && l.Badge == null)
+                        {
+                            l.Tag = l.Label;
+                            l.Badge = Badge(l);
+                            l.Drawn = l.Badge != null;
+                        }
+                        var badge = l.Badge;
+                        var at = new Vector2(s.x, Screen.height - s.y) / Draw.S;
+                        float h = badge != null && badge.width > badge.height * 2 ? 28f : Tall, w = badge != null ? h * badge.width / badge.height : 0f;
+                        var r = badge == null ? MapLabel.At(at, l.Tag) : new Rect(Mathf.Round(at.x - w * 0.5f), Mathf.Round(at.y - h * 0.5f), w, h);
+                        if (r.xMax < 0f || r.x > Draw.Width || r.yMax < 0f || r.y > Draw.Height || Crowded(r)) continue;
+                        placed.Add(r);
+                        if (badge != null) Draw.Image(r, badge, 1f, ScaleMode.StretchToFill);
+                        else MapLabel.Paint(r, l.Tag);
+                    }
+                }
+        }
+
+        static bool Crowded(Rect r)
+        {
+            foreach (var p in placed)
+                if (p.Overlaps(r)) return true;
+            return false;
+        }
+
+        /// <summary>찍은 점의 번호, 고른 노선의 이름과 km.</summary>
+        static void LineLabels()
+        {
+            var cam = Camera.main;
+            if (!Draw.Repaint || cam == null) return;
+            if (line == null)
+            {
+                if (chosen == null) return;
+                for (int i = 0; i < Posts.All.Length; i++)
+                    if (Posts.Owner[i] == chosen.Id) MapLabel.Put(cam, Posts.All[i].At, Posts.All[i].Text[0] + "km");
+                if (chosen.Marks.Length > 0) MapLabel.Put(cam, chosen.Marks[chosen.Marks.Length / 2], chosen.Label, Km(chosen.Length), MapLabel.State.Hot);
+                return;
+            }
+            const float R = Ux.Step12;
+            for (int i = 0; i < line.Points.Length; i++)
+            {
+                if (i > 0 && i == line.Points.Length - 1 && line.Solved && line.Label.Length > 0) MapLabel.Put(cam, line.Points[i], line.Label, Km(line.Length));
+                var s = cam.WorldToScreenPoint(line.Points[i]);
+                if (s.z > 0f) Number(new Vector2(s.x, Screen.height - s.y) / Draw.S, R, i + 1);
+            }
+        }
+
+        static void Number(Vector2 at, float r, int n)
+        {
+            Draw.Dot(at, r, Pal.MapEdge);
+            Draw.Dot(at, r - 2f, Pal.MapArea);
+            Draw.Text(new Rect(at.x - r, at.y - r, r * 2f, r * 2f), n.ToString(), Ux.FontCaption, Pal.MapOnArea, true, TextAnchor.MiddleCenter);
+        }
+
+        static string Km(float m) => (m / 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "km";
+
+        // ---------------- 판
+
+        static void LineBody(float w)
+        {
+            if (line != null) LineForm(w);
+            else LineList(w);
+        }
+
+        static void Title(float w, string text)
+        {
+            fy += Gap;
+            if (Draw.Repaint) Draw.TextFit(new Rect(Pad, fy, w, Ux.LineBody), text, Ux.FontBody, Pal.InkTxt, true);
+            fy += Ux.LineBody + Gap;
+        }
+
+        static void Small(float w, string text, bool bad = false)
+        {
+            float h = Mathf.Ceil(Draw.TextHeight(text, Ux.FontCaption, w));
+            if (Draw.Repaint) Draw.Text(new Rect(Pad, fy, w, h), text, Ux.FontCaption, bad ? Pal.Red : Pal.InkSub, false, TextAnchor.UpperLeft, true);
+            fy += h + Ux.Step12;
+        }
+
+        /// <summary>노선 표시를 칸 가운데에.</summary>
+        static void PaintBadge(Rect r, Line l)
+        {
+            var t = Badge(l);
+            if (t == null) return;
+            float k = Mathf.Min(r.width / t.width, r.height / t.height), w = t.width * k, h = t.height * k;
+            Draw.Image(new Rect(r.center.x - w * 0.5f, r.center.y - h * 0.5f, w, h), t, 1f, ScaleMode.StretchToFill);
+        }
+
+        static bool SwitchRow(float w, string label, bool on)
+        {
+            var r = new Rect(Pad, fy, w, FieldH);
+            if (Draw.Repaint) Draw.Text(r, label, Ux.FontBody, Pal.InkTxt);
+            fy += FieldH + Gap;
+            return Switch.In(Switch.At(r), on);
+        }
+
+        static void LineForm(float w)
+        {
+            Note(w, "시작과 끝을 누르면 길을 따라 이어져요.");
+            Segmented.In(new Rect(Pad, fy, w, FieldH), Countries, line.Japan ? 1 : 0, out int c, true);
+            if (c >= 0) japan = line.Japan = c == 1;
+            fy += FieldH + Ux.Step16;
+            Segmented.In(new Rect(Pad, fy, w, FieldH), KindNames, (int)line.Kind, out c, true);
+            if (c >= 0) line.Kind = (LineKind)c;
+            fy += FieldH + Gap;
+            Title(w, "이름");
+            const float NoW = 52f;
+            float half = Mathf.Floor((w - NoW - Gap * 2f) * 0.5f);
+            line.No = LineField(new Rect(Pad, fy, NoW, FieldH), line.No, 4, "번호", "rmLineNo");
+            line.Name = LineField(new Rect(Pad + NoW + Gap, fy, half, FieldH), line.Name, 20, "이름", "rmLineName");
+            line.Roman = LineField(new Rect(Pad + NoW + Gap * 2f + half, fy, half, FieldH), line.Roman, 32, "로마자", "rmLineRoman");
+            fy += FieldH + Gap;
+            string label = line.Label;
+            if (label.Length > 0)
+            {
+                var box = new Rect(Pad, fy, w, Ux.Step64);
+                if (Draw.Repaint)
+                {
+                    Draw.Round(box, Pal.GroundRaised, Ux.RadiusCtrl);
+                    bool mark = Badge(line) != null;
+                    if (mark) PaintBadge(new Rect(box.x + Ux.Step12, box.y + Gap, Ux.Step64 + Ux.Step24, box.height - Gap * 2f), line);
+                    float x = mark ? box.x + Ux.Step64 + Ux.Step48 : box.x + Ux.Step16;
+                    Draw.TextFit(new Rect(x, box.y, box.xMax - Ux.Step12 - x, box.height), label, Ux.FontBody, Pal.InkTxt);
+                }
+                fy += box.height + Gap;
+            }
+            Title(w, "지나는 점");
+            if (line.Points.Length == 0) Small(w, "아직 누른 곳이 없어요. 다른 길로 가면 지나갈 점을 더 누르세요.");
+            float km = 0f;
+            for (int i = 0; i < line.Points.Length; i++)
+            {
+                var r = new Rect(Pad, fy, w, FieldH);
+                fy += FieldH + Gap;
+                bool last = i > 0 && i == line.Points.Length - 1, known = line.Solved && line.Legs.Length == line.Points.Length - 1;
+                if (known && i > 0) km += line.Legs[i - 1];
+                if (Draw.Repaint)
+                {
+                    Number(new Vector2(r.x + Ux.Step12, r.center.y), Ux.Step12, i + 1);
+                    Draw.Text(new Rect(r.x + Ux.Step32, r.y, w, r.height), PointNames[i == 0 ? 0 : last ? 2 : 1], Ux.FontBody, Pal.InkTxt);
+                    if (known) Draw.Text(new Rect(r.x, r.y, w - r.height - Gap, r.height), i > 0 && line.Legs[i - 1] <= 0f ? "안 이어짐" : Km(km), Ux.FontBody, Pal.InkSub, false, TextAnchor.MiddleRight);
+                }
+                if (!IconButton.Paint(new Rect(r.xMax - r.height, r.y, r.height, r.height), Icons.Close, "이 점 지우기")) continue;
+                undo.Add(line.Points);
+                var rest = new List<Vector3>(line.Points);
+                rest.RemoveAt(i);
+                line.Points = rest.ToArray();
+                Solve();
+                break;
+            }
+            Line(w);
+            if (SwitchRow(w, "1km마다 거리 표지", line.Posts)) line.Posts = !line.Posts;
+            bool ready = false;
+            if (line.Points.Length < 2) Small(w, "길을 두 곳 이상 누르세요.");
+            else if (!line.Solved) Small(w, "길을 찾는 중이에요.");
+            else if (line.Shown.Length == 0) Small(w, "이어지는 길을 못 찾았어요. 다른 곳을 눌러 보세요.", true);
+            else
+            {
+                ready = label.Length > 0;
+                if (line.Broken) Small(w, "이어지지 않는 곳이 있어요. 그 사이에 지나갈 점을 더 눌러 보세요.", true);
+                else if (line.There.Steps.Length == 0 || line.Back.Steps.Length == 0) Small(w, "돌아오는 길을 못 찾아 한 방향만 이어요.");
+                Small(w, ready ? Renames() : "번호나 이름을 적으면 만들 수 있어요.");
+            }
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), editing != null ? "저장" : "노선 만들기", Tone.Primary, default, default, enabled: ready)) Commit();
+            fy += Ux.BtnH;
+        }
+
+        static string LineField(Rect r, string was, int max, string hint, string name)
+        {
+            string now = Textfield.In(r, was, max, hint, name: name, font: Ux.FontBody);
+            return now == was ? was : Clean(now);
+        }
+
+        // 바뀔 이름의 수는 길이나 이름이 달라졌을 때만 셈
+        static Path counted;
+        static string countedLabel, countedText;
+
+        static string Renames()
+        {
+            if (Names.Off) return "이 도시의 도로 이름은 되돌려 둔 상태예요. 모드 설정에서 다시 붙일 수 있어요.";
+            var key = line.There.Steps.Length > 0 ? line.There : line.Back;
+            if (counted == key && countedLabel == line.Label) return countedText;
+            counted = key;
+            countedLabel = line.Label;
+            Names.Count(line, out int all, out int own);
+            countedText = all == 0 ? "지나는 길의 이름이 이 노선 이름으로 바뀌어요." : $"지나는 길 {all}곳의 이름이 바뀌어요." + (own > 0 ? $" 그중 {own}곳은 직접 지은 이름이에요." : "") + " 노선을 지우면 되돌아와요.";
+            return countedText;
+        }
+
+        static void LineList(float w)
+        {
+            var all = Lines.All;
+            Note(w, all.Length == 0 ? "아직 그은 노선이 없어요." : "고르면 지도에서 노선을 짚어 줘요.");
+            const float MarkW = Ux.Step64;
+            foreach (var l in all)
+            {
+                var r = new Rect(Pad - Gap, fy, w + Gap * 2f, Ux.Step56);
+                fy += r.height;
+                bool on = l == chosen;
+                if (Draw.Repaint)
+                {
+                    if (on) Draw.Round(r, Look.PastelFill, Ux.RadiusCtrl);
+                    else if (Draw.Hover(r)) Draw.Round(r, Pal.GroundRaised, Ux.RadiusCtrl);
+                    PaintBadge(new Rect(Pad, r.y + Gap, MarkW, r.height - Gap * 2f), l);
+                    float x = Pad + MarkW + Ux.Step12;
+                    Draw.TextFit(new Rect(x, r.y + Gap, r.xMax - Gap - x, Ux.LineBody), l.Label, Ux.FontBody, on ? Look.PastelInk : Pal.InkTxt, on);
+                    Draw.TextFit(new Rect(x, r.y + Gap + Ux.LineBody, r.xMax - Gap - x, Ux.LineCaption), About(l), Ux.FontCaption, on ? Look.PastelNote : Pal.InkSub);
+                }
+                if (!Draw.Button(r)) continue;
+                chosen = l;
+                var cam = ToolsModifierControl.cameraController;
+                if (cam != null && l.Marks.Length > 0)
+                {
+                    cam.ClearTarget();
+                    cam.m_targetPosition = l.Marks[l.Marks.Length / 2];
+                    cam.m_targetSize = Mathf.Clamp(l.Length * 0.6f, 300f, 4000f);
+                }
+            }
+            if (chosen != null)
+            {
+                Line(w);
+                var l = chosen;
+                if (Draw.Repaint) Draw.TextFit(new Rect(Pad, fy, w, Ux.LineBody), l.Label, Ux.FontBody, Pal.InkTxt, true);
+                fy += Ux.LineBody + Gap;
+                Measured(w, "도로 이름", Names.Off ? "되돌려 둠" : l.Shown.Length + "구간을 바꿈");
+                Measured(w, "연결된 안내판", Links.Count(l) + "개");
+                if (SwitchRow(w, "1km마다 거리 표지", l.Posts))
+                {
+                    l.Posts = !l.Posts;
+                    Lines.Changed();
+                }
+                float half = (w - Gap) * 0.5f;
+                bool edit = Button.Paint(new Rect(Pad, fy, half, Ux.BtnH), "고치기", Tone.Neutral, default, default, Icons.Edit), drop = Button.Paint(new Rect(Pad + half + Gap, fy, half, Ux.BtnH), "지우기", Tone.Danger, default, default, IcDel);
+                fy += Ux.BtnH + Ux.Step12;
+                Small(w, "이름을 고치면 연결된 안내판도 함께 바뀌어요.");
+                if (edit) Begin(l);
+                else if (drop) Remove(l);
+                if (edit || drop) return;
+            }
+            Line(w);
+            if (SwitchRow(w, "평소에도 지도에 노선 마크 보이기", Setting.Current.RouteMarks))
+            {
+                Setting.Current.RouteMarks = !Setting.Current.RouteMarks;
+                Setting.Save();
+            }
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "새 노선 긋기", Tone.Primary, default, default)) Begin(null);
+            fy += Ux.BtnH;
+        }
+
+        static string About(Line l)
+        {
+            if (!l.Solved) return "길을 찾는 중";
+            if (l.Shown.Length == 0) return "지나던 길이 없어졌어요";
+            string way = l.There.Steps.Length == 0 || l.Back.Steps.Length == 0 ? "한 방향 " : l.Split ? "상행 · 하행 " : "왕복 ";
+            return way + Km(l.Length) + (l.Broken ? " · 끊긴 곳 있음" : "");
+        }
+
+        // ---------------- 안내판의 노선 칸
+
+        static Line[] suitFrom;
+        static readonly Dictionary<int, Line[]> suits = new();
+
+        /// <summary>이 칸에 넣을 수 있는 노선들(목록이 바뀔 때만 다시 고름).</summary>
+        static Line[] Suiting(bool kor, int slot)
+        {
+            if (suitFrom != Lines.All)
+            {
+                suitFrom = Lines.All;
+                suits.Clear();
+            }
+            int key = slot * 2 + (kor ? 1 : 0);
+            if (!suits.TryGetValue(key, out var list)) suits[key] = list = Array.FindAll(suitFrom, l => Links.Suits(l, kor, slot));
+            return list;
+        }
+
+        static string[] With(string[] first, Line[] lines)
+        {
+            var all = new string[first.Length + lines.Length];
+            first.CopyTo(all, 0);
+            for (int i = 0; i < lines.Length; i++) all[first.Length + i] = lines[i].Label;
+            return all;
+        }
+
+        static readonly string[] byHand = { "직접 적음" };
+
+        /// <summary>일본 고속도로의 번호 · 도로 이름 · 로마자 묶음 밑에: 그어 둔 노선에서 고르기.</summary>
+        static void RoadPick(Sign s, int slot, float w, bool kor)
+        {
+            var lines = Suiting(kor, 3);
+            if (lines.Length == 0) return;
+            int cur = Array.FindIndex(lines, l => l.Id == s.Link[slot]) + 1;
+            var names = With(byHand, lines);
+            Select.In(Labelled("노선에서 고르기", w), names[cur], null, names, null, cur, k =>
+            {
+                if (k > 0) Links.Tie(s, slot, lines[k - 1]);
+                else Links.Untie(s, slot);
+                Changed();
+            });
+        }
+    }
+}

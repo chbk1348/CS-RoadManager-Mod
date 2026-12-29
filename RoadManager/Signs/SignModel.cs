@@ -24,7 +24,7 @@ namespace RoadManager.Signs
 
         static Dictionary<string, Part> parts;
         static Material frame;
-        static Texture2D skin, flatXys, flatAci;
+        static Texture2D skin, flatXys, flatAci, litAci;
         static Ttf kr, jp, latin;
 
         // ---------------- 자료
@@ -47,6 +47,7 @@ namespace RoadManager.Signs
             // 평평한 면 · 반사 거의 없음 / 불투명 · 색 바꿈 없음 · 스스로 빛나지 않음(대중교통 신호기와 같은 값)
             flatXys = Flat(0.5f, 0.5f, 0.95f);
             flatAci = Flat(0f, 1f, 0f);
+            litAci = Flat(0f, 1f, 1f);
             frame = Look(look, skin);
             return true;
         }
@@ -72,6 +73,13 @@ namespace RoadManager.Signs
             m.SetTexture("_XYSMap", flatXys);
             m.SetTexture("_ACIMap", flatAci);
             return m;
+        }
+
+        /// <summary>같은 재질에 다른 그림(시설물).</summary>
+        internal static Material Skin(Texture tex)
+        {
+            Load();
+            return Look(frame, tex);
         }
 
         internal static Dictionary<string, int> PartSizes(byte[] data)
@@ -118,10 +126,10 @@ namespace RoadManager.Signs
         {
             DropFonts();
             parts = null;
-            foreach (var o in new UnityEngine.Object[] { frame, skin, flatXys, flatAci })
+            foreach (var o in new UnityEngine.Object[] { frame, skin, flatXys, flatAci, litAci })
                 if (o != null) UnityEngine.Object.Destroy(o);
             frame = null;
-            skin = flatXys = flatAci = null;
+            skin = flatXys = flatAci = litAci = null;
         }
 
         // ---------------- 앞면
@@ -139,6 +147,33 @@ namespace RoadManager.Signs
             var t = new Texture2D(a.W, a.H, TextureFormat.RGB24, !keep) { name = "안내판 앞면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
             Fill(t, a, keep);
             return t;
+        }
+
+        /// <summary>바탕이 비치는 그림: 검정 바탕과 흰 바탕에 그려 견줘 비치는 정도를 얻음.</summary>
+        public static Texture2D Clear(Plate p, bool korean, int width)
+        {
+            p.Ground = 0;
+            var a = Paint(p, korean, width);
+            p.Ground = Painter.White;
+            var b = Paint(p, korean, width);
+            var c = new Color32[a.Pixels.Length];
+            for (int i = 0; i < c.Length; i++) c[(a.H - 1 - i / a.W) * a.W + i % a.W] = Seen(a.Pixels[i], b.Pixels[i]);
+            var t = new Texture2D(a.W, a.H, TextureFormat.ARGB32, true) { name = "노선 표시", wrapMode = TextureWrapMode.Clamp };
+            t.SetPixels32(c);
+            t.Apply(true, true);
+            return t;
+        }
+
+        /// <summary>검정 바탕 위 색(on0)과 흰 바탕 위 색(on1)에서 본래 색과 비침.</summary>
+        internal static Color32 Seen(uint on0, uint on1)
+        {
+            int alpha = 255 - Mathf.Clamp((int)(on1 >> 8 & 255) - (int)(on0 >> 8 & 255), 0, 255);
+            var c = new Color32 { a = (byte)alpha };
+            if (alpha == 0) return c;
+            c.r = (byte)Mathf.Min(255, (int)(on0 >> 16 & 255) * 255 / alpha);
+            c.g = (byte)Mathf.Min(255, (int)(on0 >> 8 & 255) * 255 / alpha);
+            c.b = (byte)Mathf.Min(255, (int)(on0 & 255) * 255 / alpha);
+            return c;
         }
 
         public static void Fill(Texture2D t, Painter a, bool keep)
@@ -166,12 +201,15 @@ namespace RoadManager.Signs
         internal static Panel[] Arrange(Sign s)
         {
             const float Low = 5.2f;
-            var f = s.Text;
-            if (!Faces.Gantry(s.Kind))
+            if (Faces.Post(s.Kind)) return new[] { new Panel { Plate = Faces.Post(s.Text[0], Faces.Korean(s.Kind)), Width = 0.6f, Y = 1.1f, Z = -0.065f } };
+            if (s.Kind == Kind.KrOut)
             {
-                var p = s.Kind == Kind.KrGuide ? Faces.KrGuide(f, s.Blue, s.DistanceText) : Faces.JpGuide(f);
-                return new[] { new Panel { Plate = p, Width = Mathf.Min(p.Meters, s.Room), X = s.Left ? s.Reach : -s.Reach, Y = 5f, Z = -0.30f } };
+                var p = Faces.KrOut(s.Text);
+                return new[] { new Panel { Plate = p, Width = p.Meters, Y = 1.5f, Z = -0.1f } };
             }
+            if (Faces.Led(s.Kind)) return Screen(s);
+            if (!Faces.Gantry(s.Kind)) return Mast(s, s.Room);
+            var f = s.Text;
             var list = new List<Panel>();
             float w = s.LaneR - s.LaneL, lane = w / Mathf.Max(1, s.Lanes);
             Panel Hang(Plate p, float from, float to, float max = float.MaxValue)
@@ -184,32 +222,39 @@ namespace RoadManager.Signs
             bool through = kor ? f[3].Length > 0 : f[8].Length > 0 || f[10].Length > 0;
             // 갈라지는 쪽 = 바깥 차로 하나(차가 가는 쪽에서 기둥이 서는 쪽). 일본은 판이 넓어 묶음을 반으로
             int outer = !exit ? 0 : !through ? s.Lanes : kor ? 1 : Mathf.Max(1, s.Lanes / 2);
-            if (exit && through && s.Lanes == 1) outer = 0;
-            float cut = s.Left ? s.LaneL + outer * lane : s.LaneR - outer * lane;
+            float laneL = s.LaneL, laneR = s.LaneR;
+            if (exit && through && s.Lanes == 1)
+            {
+                // 한 차로 연결로: 두 판을 갓길까지 써서 나란히
+                laneL = s.PostL + 0.3f;
+                laneR = s.PostR - 0.3f;
+                lane = (laneR - laneL) * 0.5f;
+                outer = 1;
+            }
+            float cut = s.Left ? laneL + outer * lane : laneR - outer * lane;
             if (outer > 0 || exit && !through)
             {
-                float from = s.Left ? s.LaneL : cut, to = s.Left ? cut : s.LaneR;
-                if (kor && to - from < 4.6f) { if (s.Left) from -= 1f; else to += 1f; } // 갓길 위까지
-                var p = Hang(kor ? Faces.KrExit(f) : Faces.JpGore(f, !s.Left), from, to);
+                float from = s.Left ? laneL : cut, to = s.Left ? cut : laneR;
+                if (kor && to - from < 4.6f) { if (s.Left) from = Mathf.Max(from - 1f, s.PostL + 0.3f); else to = Mathf.Min(to + 1f, s.PostR - 0.3f); } // 갓길 위까지, 기둥 안에서
+                var p = Hang(kor ? Faces.KrExit(f, 7, false, s.DistanceText) : Faces.JpGore(f, !s.Left), from, to);
                 list.Add(p);
                 if (kor && (f[5].Length > 0 || f[6].Length > 0))
                 {
-                    var t = Faces.KrTag(f);
+                    var t = Faces.KrTag(f, 5);
                     float tw = p.Width * t.W / 300f;
                     list.Add(new Panel { Plate = t, Width = tw, X = p.X + (p.Width - tw) * 0.5f, Y = p.Y + p.Plate.Tall(p.Width) + 0.07f, Z = p.Z });
                 }
             }
             if (through || !exit)
             {
-                float from = s.Left ? cut : s.LaneL, to = s.Left ? s.LaneR : cut;
-                if (outer == 0) { from = s.LaneL; to = s.LaneR; }
+                float from = s.Left ? cut : laneL, to = s.Left ? laneR : cut;
                 int n = Mathf.Clamp(s.Lanes - outer, 1, 6);
                 list.Add(Hang(kor ? Faces.KrLane(f, n) : Faces.JpThrough(f), from, to, kor ? n * 3.6f : float.MaxValue));
             }
             if (!kor && (f[12].Length > 0 || f[13].Length > 0))
             {
                 // 두 판 사이가 비면 그 사이, 좁으면 판 위
-                var t = Faces.JpTag(f);
+                var t = Faces.JpTag(f, s.DistanceText);
                 float tall = 0f, mid = 0f, gap = 0f;
                 foreach (var p in list) { tall = Mathf.Max(tall, p.Plate.Tall(p.Width)); mid += p.X / list.Count; }
                 if (list.Count == 2)
@@ -220,6 +265,56 @@ namespace RoadManager.Signs
                     mid = (l + r) * 0.5f;
                 }
                 list.Add(new Panel { Plate = t, Width = t.Meters, X = mid, Y = gap > t.Meters + 0.5f ? Low + tall * 0.75f - 0.33f : Low + tall + 0.10f, Z = -0.33f });
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>전광판: 깊은 상자(첫 판)와 그 앞의 화면. 좁은 길에서는 통째로 줄임.</summary>
+        static Panel[] Screen(Sign s)
+        {
+            const float Rim = 0.12f, Box = 0.35f;
+            bool kor = Faces.Korean(s.Kind), gantry = Faces.Gantry(s.Kind);
+            var face = Leds.Face(s.Kind, null);
+            float w = face.Meters + Rim * 2f, h = face.Tall(face.Meters) + Rim * 2f, k = Mathf.Min(1f, (gantry ? (s.LaneR - s.LaneL) * 0.92f : s.Room) / w);
+            // 밑면 높이: 한국 고속도로 6m(지침), 나머지는 다른 안내판과 같게
+            float x = gantry ? (s.LaneL + s.LaneR) * 0.5f : (s.Left ? 1f : -1f) * (w * k * 0.5f + SignTool.PanelGap), y = gantry && kor ? 6f : 5.2f, z = (gantry ? -0.33f : -0.30f) - Box;
+            var box = new Plate { W = w * 100f, H = h * 100f, Ground = kor ? 0x2B2F33u : 0x5B433Du, Meters = w, Deep = Box, Draw = _ => { } };
+            return new[]
+            {
+                new Panel { Plate = box, Width = w * k, X = x, Y = y, Z = z },
+                new Panel { Plate = face, Width = face.Meters * k, X = x, Y = y + Rim * k, Z = z - 0.012f },
+            };
+        }
+
+        /// <summary>기둥에서 차로 위로 나온 판(첫 판이 가장 큼). 이름판은 그 위 바깥쪽 끝에, 거리표는 줄마다 한 장씩 쌓음. room = 판 폭 상한.</summary>
+        internal static Panel[] Mast(Sign s, float room)
+        {
+            var f = s.Text;
+            var list = new List<Panel>();
+            float y = 5f, scale = 0f;
+            void Put(Plate p)
+            {
+                if (scale == 0f) scale = Mathf.Min(p.Meters, room) / p.W;
+                float w = p.W * scale, x = w * 0.5f + SignTool.PanelGap;
+                list.Add(new Panel { Plate = p, Width = w, X = s.Left ? x : -x, Y = y, Z = -0.30f });
+                y += p.Tall(w) + 5f * scale;
+            }
+            switch (s.Kind)
+            {
+                case Kind.KrGuide: Put(Faces.KrGuide(f, s.Blue, s.DistanceText)); break;
+                case Kind.JpGuide: Put(Faces.JpGuide(f)); break;
+                case Kind.JpAhead: Put(Faces.JpAhead(f, s.DistanceText)); break;
+                case Kind.KrEntry: Put(Faces.KrEntry(f)); break;
+                case Kind.JpEnter: Put(Faces.JpEnter(f)); break;
+                case Kind.KrMiles: Put(Faces.KrMiles(f, s.To)); break;
+                case Kind.KrAhead:
+                    Put(Faces.KrExit(f, 0, true, s.DistanceText));
+                    if (f[6].Length > 0 || f[7].Length > 0) Put(Faces.KrTag(f, 6));
+                    break;
+                default:
+                    for (int i = s.To.Length - 1; i >= 0; i--)
+                        if (f[i * 4 + 1].Length > 0 || i == 0 && list.Count == 0) Put(Faces.JpMile(f, i, s.To[i].Distance));
+                    break;
             }
             return list.ToArray();
         }
@@ -287,10 +382,15 @@ namespace RoadManager.Signs
 
         static Vector3 P(float x, float y, float z = 0f) => new(x, y, z);
 
-        static void Over(Shape s, Sign sign, Panel p)
+        static void Over(Shape s, Sign sign, Panel[] all)
         {
             const float Arm = 0.085f, Axis = -0.02f;
-            float tall = p.Plate.Tall(p.Width), top = p.Y + tall + 0.30f, dir = sign.Left ? 1f : -1f;
+            var p = all[0];
+            float tall = p.Plate.Tall(p.Width), under = p.Y + 0.06f;
+            // 폭이 같은 판(거리표)은 한 덩어리로 받침
+            foreach (var q in all)
+                if (q.Width == p.Width) tall = q.Y + q.Plate.Tall(q.Width) - p.Y;
+            float top = p.Y + tall + 0.30f, dir = sign.Left ? 1f : -1f;
             s.Add("foot", Vector3.zero, Still, Vector3.one);
             s.Add("pole", Vector3.zero, Still, Vector3.one, 0f, top - 1f);
             if (!s.Rough) s.Add("door", Vector3.zero, Still, Vector3.one);
@@ -298,10 +398,16 @@ namespace RoadManager.Signs
             {
                 float y = p.Y + tall * k;
                 // 팔은 판 바깥 끝을 조금 지나서 끝남
-                s.Add("arm", P(0f, y, Axis), Still, P(dir, 1f, 1f), sign.Reach + p.Width * 0.5f + 0.28f - 2f);
+                s.Add("arm", P(0f, y, Axis), Still, P(dir, 1f, 1f), Mathf.Abs(p.X) + p.Width * 0.5f + 0.28f - 2f);
                 foreach (float x in Columns(p)) Hang(s, P(p.X + x, y, Axis), Arm, -0.221f);
             }
-            Back(s, p, p.Y + 0.06f, p.Y + tall - 0.06f, -0.247f);
+            // 위에 얹은 판의 형강은 아래 판 뒤로 이어짐
+            foreach (var q in all)
+            {
+                if (q.Plate.Glow) continue;
+                Back(s, q, under, q.Y + q.Plate.Tall(q.Width) - 0.06f, -0.247f);
+                under = q.Y + q.Plate.Tall(q.Width) - 0.3f;
+            }
         }
 
         /// <summary>관(가운데 at · 반지름 r)에서 판 뒤 형강 뒷면(z = to)까지: 고리 + 토막 + 볼트판.</summary>
@@ -328,7 +434,7 @@ namespace RoadManager.Signs
             float tall = p.Plate.Tall(p.Width), half = p.Width * 0.5f;
             foreach (float x in Columns(p)) s.Add("channel", P(p.X + x, from, z), Still, P(1f, to - from, 1f));
             int n = tall > 1f ? Mathf.Clamp(Mathf.RoundToInt(tall / 0.45f) + 1, 3, 7) : 2;
-            for (int i = 0; i < n; i++) s.Add("rail", P(p.X, p.Y + 0.07f + (tall - 0.14f) * i / (n - 1), p.Z + 0.049f), Still, P(p.Width - 0.10f, 1f, 1f));
+            for (int i = 0; i < n; i++) s.Add("rail", P(p.X, p.Y + 0.07f + (tall - 0.14f) * i / (n - 1), p.Z + p.Plate.Deep + 0.049f), Still, P(p.Width - 0.10f, 1f, 1f));
             if (s.Rough) return;
             for (int i = 0, m = Mathf.Max(2, Mathf.RoundToInt(tall / 0.4f)); i < m; i++)
                 foreach (float d in new[] { -1f, 1f })
@@ -343,7 +449,7 @@ namespace RoadManager.Signs
             const float Deep = 0.95f;
             float tall = 1.6f, low = panels.Length > 0 ? panels[0].Y : 5.2f, len = sign.PostR - sign.PostL;
             foreach (var p in panels)
-                if (p.Plate.H / p.Plate.W > 0.4f && p.Y <= low + 0.01f) tall = Mathf.Max(tall, p.Plate.Tall(p.Width));
+                if ((p.Plate.H / p.Plate.W > 0.4f || p.Plate.Deep > 0f) && p.Y <= low + 0.01f) tall = Mathf.Max(tall, p.Plate.Tall(p.Width));
             float mid = low + tall * 0.5f, half = Mathf.Max(0.5f, tall * 0.27f), ya = mid - half, yb = mid + half;
             float r = 0.105f + 0.0026f * len, rb = 0.048f + 0.0019f * len, rw = 0.024f + 0.0006f * len; // 길수록 굵게
             float[] deep = { 0f, Deep };
@@ -425,6 +531,7 @@ namespace RoadManager.Signs
             }
             foreach (var p in panels)
             {
+                if (p.Plate.Glow) continue;
                 float h = p.Plate.Tall(p.Width);
                 bool big = h > 1f;
                 float from = Mathf.Min(p.Y + 0.05f, big ? ya - 0.12f : yb - 0.12f), to = Mathf.Max(p.Y + h - 0.05f, yb + 0.12f);
@@ -438,7 +545,7 @@ namespace RoadManager.Signs
         /// <summary>앞면(그림) 또는 접은 테와 뒷면. 모서리는 도안과 같은 둥글기.</summary>
         static void Sheet(Panel p, bool front, List<Vector3> v, List<Vector3> n, List<Vector2> u, List<int> t)
         {
-            float w = p.Width, h = p.Plate.Tall(w), k = w / p.Plate.W, r = (p.Plate.Ground == 0x0A47A3 ? 4f : 9f) * k, depth = 0.03f;
+            float w = p.Width, h = p.Plate.Tall(w), k = w / p.Plate.W, r = (p.Plate.Ground == 0x0A47A3 || p.Plate.Glow || p.Plate.Deep > 0f ? 4f : 9f) * k, depth = Mathf.Max(0.03f, p.Plate.Deep);
             var rim = new List<Vector2>();
             for (int q = 0; q < 4; q++)
                 for (int i = 0; i <= 3; i++)
@@ -488,16 +595,33 @@ namespace RoadManager.Signs
         {
             var shape = new Shape { Rough = rough };
             if (Faces.Gantry(s.Kind)) Gantry(shape, s, panels);
-            else Over(shape, s, panels[0]);
-            foreach (var p in panels) Sheet(p, false, shape.V, shape.N, shape.U, shape.T);
+            else if (Faces.Post(s.Kind)) shape.Bar("rod", P(0f, -0.3f), P(0f, panels[0].Y + 0.7f), 0.03f);
+            else if (s.Kind == Kind.KrOut)
+                foreach (float x in new[] { -0.7f, 0.7f })
+                {
+                    float top = panels[0].Y + panels[0].Plate.Tall(panels[0].Width);
+                    shape.Bar("rod", P(x, -0.3f), P(x, top), 0.055f);
+                    foreach (float y in new[] { panels[0].Y + 0.2f, top - 0.2f }) shape.Bar("rod", P(-1.1f, y, -0.055f), P(1.1f, y, -0.055f), 0.02f);
+                }
+            else Over(shape, s, panels);
+            foreach (var p in panels)
+                if (!p.Plate.Glow) Sheet(p, false, shape.V, shape.N, shape.U, shape.T);
             return shape;
         }
 
-        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, s.Reach, s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f };
+        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind };
+
+        /// <summary>목적지까지 잰 거리들을 한 값으로(하나라도 바뀌면 달라짐).</summary>
+        static float Miles(Sign s)
+        {
+            int v = 0;
+            foreach (var t in s.To) v = (v * 613 + t.Distance / 10) & 0xFFFFF;
+            return v;
+        }
 
         public bool Fits(Sign s)
         {
-            return Same(0, s.Left ? 1f : 0f) && Same(1, s.Reach) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f);
+            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind);
         }
 
         bool Same(int i, float v, float slack = 0.01f) => Mathf.Abs(shape[i] - v) <= slack;
@@ -520,11 +644,12 @@ namespace RoadManager.Signs
                 Sheet(p, true, shape.V, shape.N, shape.U, shape.T);
                 p.Mesh = shape.Mesh();
                 // 1m 에 점 200개쯤(가까이서 읽히는 만큼) · 4의 배수라야 압축됨
-                int w = Mathf.Clamp(Mathf.RoundToInt(p.Width * 200f / 64f) * 64, 256, 2048);
+                int w = p.Plate.Glow || p.Plate.Deep > 0f ? 64 : Mathf.Clamp(Mathf.RoundToInt(p.Width * 200f / 64f) * 64, 256, 2048);
                 var a = Squared(p.Plate, korean, w);
                 p.Spots = a.Spots;
                 p.Face = Picture(a, false);
                 p.Look = Look(frame, p.Face);
+                if (p.Plate.Glow) p.Look.SetTexture("_ACIMap", litAci);
             }
             return m;
         }
@@ -537,11 +662,18 @@ namespace RoadManager.Signs
             return Paint(p, korean, width);
         }
 
-        public void Draw(Vector3 at, Quaternion turn, bool near, int layer, MaterialPropertyBlock block)
+        public void Draw(Vector3 at, Quaternion turn, bool near, int layer, MaterialPropertyBlock block, MaterialPropertyBlock lit)
         {
             var m = Matrix4x4.TRS(at, turn, Vector3.one);
             Graphics.DrawMesh(near ? Near : Far, m, frame, layer, null, 0, block);
-            foreach (var p in Panels) Graphics.DrawMesh(p.Mesh, m, p.Look, layer, null, 0, block);
+            foreach (var p in Panels) Graphics.DrawMesh(p.Mesh, m, p.Look, layer, null, 0, p.Plate.Glow ? lit : block);
+        }
+
+        /// <summary>전광판 화면을 갈아 끼움(그림은 Leds 의 것이라 여기서 버리지 않음).</summary>
+        public void Screen(Texture2D face)
+        {
+            foreach (var p in Panels)
+                if (p.Plate.Glow && p.Look.mainTexture != face) p.Look.mainTexture = face;
         }
 
         public void Free()

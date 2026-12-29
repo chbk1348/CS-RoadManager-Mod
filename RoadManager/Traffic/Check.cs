@@ -1,0 +1,58 @@
+using System.Collections.Generic;
+using RoadManager.Signs;
+using UnityEngine;
+
+namespace RoadManager.Traffic
+{
+    /// <summary>교통 자가 검사(문제 없으면 null). 게임 밖에서도 돌아감.</summary>
+    internal static class Check
+    {
+        /// <summary>전광판: 차례 · 끄기 · 칸 넘침.</summary>
+        static string Led()
+        {
+            var words = new[] { "a", "" };
+            var all = new Leds.State { Evacuating = true, Weather = 1, Far = 3040f, Length = 2100f, Place = "北港IC", Road = "北部道" };
+            string Order(int show, Leds.State s)
+            {
+                string t = "";
+                foreach (var p in Leds.Pages(Kind.JpLedGantry, show, words, s)) t += (int)p.Topic;
+                return t;
+            }
+            if (Order(15, all) != "0123" || Order(10, all) != "13" || Order(15, default) != "13" || Order(5, default) != "") return "전광판 차례 " + Order(15, all) + " " + Order(15, default);
+            foreach (var kind in new[] { Kind.JpLedGantry, Kind.JpLedPost })
+                foreach (float far in new[] { 0f, 950f, 4940f })
+                    for (int sky = 1; sky <= 3; sky++)
+                    {
+                        all.Far = far;
+                        all.Weather = sky;
+                        all.Place = far > 1000f ? "とても長い名前の区域" : "北港IC";
+                        foreach (var p in Leds.Pages(kind, 15, new[] { "", "" }, all))
+                            foreach (var line in p.Lines)
+                            {
+                                float n = 0f;
+                                foreach (var r in line) n += Leds.Cells(r.Text);
+                                if (n > (kind == Kind.JpLedPost ? 7f : 14f)) return "전광판 칸 넘침 " + line[0].Text;
+                            }
+                    }
+            return Leds.Pages(Kind.KrLedGantry, 2, words, all)[0].Lines.Length == 3 ? null : "한국 고속도로 세 줄";
+        }
+
+        internal static string Run()
+        {
+            // 100m 두 차로: 신호 앞에 한 대만 서 있으면 모름, 줄지어 서면 정체, 빠르면 한 대만 지나가도 원활
+            if (Flows.Judge(0.3f, 0.1f, 0.2f) != Flow.None || Flows.Judge(8f, 0.1f, 0.2f) != Flow.Jam || Flows.Judge(8f, 0.45f, 0.2f) != Flow.Slow || Flows.Judge(0.1f, 0.9f, 0.2f) != Flow.Good || Flows.Judge(0f, 1f, 0.2f) != Flow.None) return "소통 상태";
+            // 아주 짧은 구간에 한 대 선 것은 촘촘해 보여도 정체가 아님
+            if (Flows.Judge(1f, 0.1f, 0.01f) == Flow.Jam) return "짧은 구간";
+            // 2 → 4 → 6 은 이어지고 9 는 따로, 7 은 막힌 칸이 아님
+            var g = Flows.Group(new List<int> { 6, 2, 9, 4 }, (i, near) =>
+            {
+                if (i == 2) near.Add(4);
+                if (i == 4) { near.Add(6); near.Add(7); }
+            });
+            if (g.Count != 2 || g[0].Count != 3 || g[1].Count != 1 || g[1][0] != 9) return "막힌 구간 묶기 " + g.Count;
+            string led = Led();
+            if (led != null) return led;
+            return Flows.Heading(new Vector3(100f, 50f, 20f), 110f) == " 동쪽" && Flows.Heading(new Vector3(0f, 0f, -90f), 110f) == " 남쪽" && Flows.Heading(new Vector3(10f, 0f, 5f), 400f) == "" ? null : "가는 쪽";
+        }
+    }
+}
