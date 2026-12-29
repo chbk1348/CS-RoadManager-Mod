@@ -20,10 +20,12 @@ namespace RoadManager.Fixtures
             if (run == null || run.Length != 26 || (run[25] - arc[50]).magnitude > 0.01f || Mathf.Abs(Vector3.Distance(run[3], run[4]) - 4f) > 0.05f) return "고른 간격 " + run?.Length;
             if (Tracer.Even(new List<Vector3> { Vector3.zero, new(5f, 0f, 0f) }) != null) return "짧은 토막";
             if (Sweep.Step(3f, 0, 9) != 1.5f || Sweep.Step(3f, 1, 9) != 2.5f || Sweep.Step(3f, 4, 9) != 3f || Sweep.Step(2f, 8, 9) != 1f || Sweep.Step(5f, 7, 9) != 4f) return "벽 끝 단";
+            var raw = new List<byte[]>();
+            var broken = new List<byte[]>();
             for (int v = 0; v < 24; v++)
             {
                 var f = new Fixture { Kind = (FixKind)(v % 3), Japan = (v & 4) != 0, Glare = (v & 8) != 0, Metal = (v & 8) == 0, Height = v % 2 == 0 ? (byte)3 : (byte)5, Right = v >= 12, Runs = new[] { run } };
-                var back = FixtureSave.Unpack(FixtureSave.Pack(new[] { f, f }))[1];
+                var back = FixtureSave.Unpack(FixtureSave.Pack(new[] { f, f }, raw), raw)[1];
                 if (back.Kind != f.Kind || back.Glare != f.Glare || back.Metal != f.Metal || back.Height != f.Height || back.Right != f.Right || back.Runs[0].Length != run.Length || back.Runs[0][7] != run[7]) return "시설물 저장하고 읽기";
                 var chunks = Fences.Split(f);
                 if (chunks.Length != 2 || chunks[0].To != chunks[1].From || chunks[1].To != run.Length - 1) return "덩어리 나누기";
@@ -41,9 +43,13 @@ namespace RoadManager.Fixtures
                     }
                 if (rough * 2 > fine) return $"먼 모양이 가볍지 않음 {f.Kind} {fine} {rough}";
             }
-            var net = new Fixture { Kind = FixKind.Asset, Asset = "123.벽_Data", Centre = true, Flip = true, Segs = new ushort[] { 7, 40000 }, Runs = new[] { run } };
-            var read = FixtureSave.Unpack(FixtureSave.Pack(new[] { net }))[0];
-            if (read.Asset != net.Asset || !read.Centre || !read.Flip || read.Segs.Length != 2 || read.Segs[1] != 40000 || read.Runs[0].Length != run.Length) return "에셋 시설물 저장하고 읽기";
+            var net = new Fixture { Kind = FixKind.Asset, Asset = "123.벽_Data", Centre = true, Flip = true, Segs = new[] { new Fixture.Piece { Id = 7, Built = 5 }, new Fixture.Piece { Id = 40000, Built = 4000000000 } }, Runs = new[] { run } };
+            // 못 읽는 것이 끼어도 나머지는 살고 원본은 그대로 남음
+            raw.Add(new byte[] { 9, 9, 9 });
+            var some = FixtureSave.Unpack(FixtureSave.Pack(new[] { net }, raw), broken);
+            if (some.Length != 1 || broken.Count != 1 || broken[0].Length != 3) return "못 읽은 시설물 두기";
+            var read = some[0];
+            if (read.Asset != net.Asset || !read.Centre || !read.Flip || read.Segs.Length != 2 || read.Segs[1].Id != 40000 || read.Segs[1].Built != 4000000000 || read.Runs[0].Length != run.Length) return "에셋 시설물 저장하고 읽기";
             // 곧은 길 640m 는 64m 씩 열, 반지름 60m 굽은 길은 어긋나지 않게
             var line = new List<Vector3>();
             for (int i = 0; i <= 320; i++) line.Add(new Vector3(i * 2f, 0f, 0f));

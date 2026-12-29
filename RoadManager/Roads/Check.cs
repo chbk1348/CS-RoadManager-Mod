@@ -51,22 +51,36 @@ namespace RoadManager.Roads
         {
             var names = new Dictionary<ushort, string> { { 1, "" }, { 2, "옛길" }, { 3, "" } };
             var kept = new Dictionary<ushort, Names.Was>();
-            var labels = new HashSet<string> { "국도 3호선" };
+            bool off = false;
             int Go(params ushort[] on)
             {
                 var want = new Dictionary<ushort, string>();
                 foreach (ushort id in on) want[id] = "국도 3호선";
-                return Names.Apply(kept, want, labels, id => names.TryGetValue(id, out string n) ? n : null, (id, n) => names[id] = n);
+                return Names.Apply(kept, want, off, id => names.TryGetValue(id, out string n) ? n : null, (id, n) => names[id] = n, id => new List<ushort> { (ushort)(id - 1), (ushort)(id + 1) });
             }
             if (Go(1, 2, 3, 4) != 3 || names[2] != "국도 3호선" || kept.ContainsKey(4)) return "도로 이름 붙이기";
             if (Go(1, 2, 3) != 0) return "이미 붙인 이름을 또 바꿈";
             names[3] = "손으로 고침";
             if (Go() != 2 || names[1] != "" || names[2] != "옛길" || names[3] != "손으로 고침" || kept.Count != 0) return "도로 이름 되돌리기";
-            // 우리 이름만 물려받은 구간(도로 업그레이드)은 원래 이름이 없던 것으로
+            // 노선과 같은 이름을 손으로 지어 둔 길은 그 이름이 원래 이름
             names[1] = "국도 3호선";
             Go(1);
             Go();
-            return names[1] == "" ? null : "물려받은 이름";
+            if (names[1] != "국도 3호선") return "같은 이름을 지어 둔 길 " + names[1];
+            // 옛길 2 를 쪼개 5 · 6 이 되고(우리 이름만 물려받음) 이름 없던 3 을 업그레이드해 9 가 됨
+            names[1] = names[3] = "";
+            names[2] = names[4] = "옛길";
+            Go(1, 2, 3, 4);
+            names.Remove(2);
+            names[5] = names[6] = "국도 3호선";
+            Go(1, 5, 6, 3, 4);
+            names.Remove(3);
+            names[9] = "국도 3호선";
+            // 되돌려 두기: 새 번호까지 모두 원래대로, 다시 불러도 그대로
+            off = true;
+            Go(1, 5, 6, 9, 4);
+            if (names[1] != "" || names[4] != "옛길" || names[5] != "옛길" || names[6] != "옛길" || names[9] != "" || kept.Count != 0) return "쪼갠 길의 원래 이름 " + names[5] + " / " + names[9];
+            return Go(1, 5, 6, 9, 4) == 0 && kept.Count == 0 ? null : "되돌려 둔 채로 또 바꿈";
         }
 
         /// <summary>
@@ -131,6 +145,12 @@ namespace RoadManager.Roads
             if (!w.Queue(1, 2, 300f, 5000f, Jam2, out float far, out float long_, out ushort where) || far != 300f || long_ != 400f || where != 2) return "앞쪽 정체 " + far + " " + long_;
             if (!w.Queue(1, 2, 300f, 5000f, (s, end) => s >= 2, out far, out long_, out where) || long_ != 800f) return "이어진 정체 " + long_;
             if (w.Queue(1, 2, 300f, 200f, Jam2, out far, out long_, out where) || w.Queue(1, 2, 300f, 5000f, (s, end) => s == 4, out far, out long_, out where)) return "먼 정체 · 나가는 길의 정체";
+            // 연결로 4 끝의 고리 길이 모두 막혀도 한 바퀴만 셈
+            At(7, 1300f, -160f); At(8, 1100f, -160f);
+            Seg(24, 5, 7, 1, 1, true, 100f);
+            Seg(25, 7, 8, 1, 1, true, 100f);
+            Seg(26, 8, 5, 1, 1, true, 100f);
+            if (!w.Queue(4, 5, 210f, 5000f, (s, end) => true, out far, out long_, out where) || long_ != 510f) return "고리 길의 정체 " + long_;
             return w.Enter(13, out g) == null ? "일반도로를 입구로 봄" : null;
         }
 
@@ -177,13 +197,13 @@ namespace RoadManager.Roads
             var raw = new List<byte[]>();
             var got = SignSave.Unpack(SignSave.Pack(new[] { s }, raw), raw)[0];
             if (got.Link[5] != 5 || got.Text[6] != "南道" || got.Text[7] != "MINAMI EXP") return "노선 연결 저장";
-            // 앞 판의 저장(한 벌 · 연결이 없던 때)도 읽힘
+            // 앞 판의 저장(거리 켜기 · 한 벌 · 연결이 없던 때)도 읽힘
             var ms = new System.IO.MemoryStream();
             s.Write(new System.IO.BinaryWriter(ms));
-            foreach (int cut in new[] { 19, 25 })
+            foreach (int cut in new[] { 1, 20, 26 })
             {
                 var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - cut)));
-                if (old.Set != 0 || old.Goal.Set || old.Text[6] != "南道" || old.Link[5] != (cut == 19 ? 5 : 0)) return "앞 판 안내판 저장 " + cut;
+                if (old.Set != 0 || old.Goal.Set || old.Text[6] != "南道" || old.Link[5] != (cut < 26 ? 5 : 0)) return "앞 판 안내판 저장 " + cut;
             }
             Links.Untie(got, 8);
             if (got.Link[5] != 5) return "다른 칸이 연결을 끊음";

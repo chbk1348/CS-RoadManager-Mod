@@ -109,8 +109,8 @@ namespace RoadManager.Signs
             foreach (var s in gone) World.Free(s);
             if (Picked != null && Picked.Set == id)
             {
-                Picked = Moving = null;
-                tool.Draft = null;
+                EndMove();
+                Picked = null;
                 tool.Row = -1;
             }
             return gone;

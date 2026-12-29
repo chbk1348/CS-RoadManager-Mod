@@ -41,6 +41,7 @@ namespace RoadManager.Signs
         /// <summary>도구에서 프레임마다. ray 가 놓은 시설물을 스치면 그것을 짚음.</summary>
         internal static void AimFixture(ushort seg, Vector3 hit, Ray ray, bool click)
         {
+            if (trace != null && !trace.Alive) trace = null;
             fixHover = trace == null ? FixUnder(ray, hit) : null;
             fixAimed = fixHover == null && seg != 0 && Route.Ways(seg) != 0;
             if (fixAimed)
@@ -84,6 +85,12 @@ namespace RoadManager.Signs
                 Toast.Show(trace.Why, ToastKind.Info);
                 return;
             }
+            string cannot = fixDraft.Kind == FixKind.Asset ? Walls.Why(PrefabCollection<NetInfo>.FindLoaded(fixDraft.Asset), trace.Runs) : null;
+            if (cannot != null)
+            {
+                Toast.Show(cannot, ToastKind.Info);
+                return;
+            }
             var made = new Fixture { Kind = fixDraft.Kind, Japan = japan, Glare = fixDraft.Glare, Metal = fixDraft.Metal, Height = fixDraft.Height, Right = trace.Right, Asset = fixDraft.Asset, Centre = fixDraft.Centre, Flip = fixDraft.Flip, Runs = trace.Runs };
             trace = null;
             FixtureSave.All = new List<Fixture>(FixtureSave.All) { made }.ToArray();
@@ -115,10 +122,11 @@ namespace RoadManager.Signs
                         Vector3 a = r[i] - ray.origin, d = r[i + 1] - r[i];
                         a.y += high;
                         float t = Vector3.Dot(a + d * 0.5f, ray.direction);
-                        if (t < 0f || t > reach) continue;
                         Vector3 p = ray.direction * t - a;
                         float k = Mathf.Clamp01(Vector3.Dot(p, d) / d.sqrMagnitude), off = (p - d * k).magnitude - (f.Kind == FixKind.Wall ? high * 0.6f : 0f);
-                        if (off >= min) continue;
+                        // 멀리 떨어진 곳은 그만큼 건너뜀(점 사이가 5m 를 안 넘음)
+                        if (off > 11f) i += (int)((off - 6f) / 5f);
+                        if (t < 0f || t > reach || off >= min) continue;
                         min = off;
                         best = f;
                     }
@@ -280,7 +288,7 @@ namespace RoadManager.Signs
         // ---------------- 울타리 에셋
 
         static string fixFind = "", fixFound;
-        static readonly List<NetInfo> found = new();
+        static readonly List<Walls.Asset> found = new();
 
         static void AssetForm(Fixture f, float w, bool placed)
         {
@@ -317,12 +325,13 @@ namespace RoadManager.Signs
                 fixFound = fixFind;
                 found.Clear();
                 foreach (var p in Walls.All)
-                    if (Walls.Title(p).IndexOf(fixFind.Trim(), System.StringComparison.OrdinalIgnoreCase) >= 0) found.Add(p);
+                    if (p.Title.IndexOf(fixFind.Trim(), System.StringComparison.OrdinalIgnoreCase) >= 0) found.Add(p);
             }
             Small(w, found.Count > 0 ? "울타리 · 벽 네트워크 " + found.Count + "개" : Walls.All.Length == 0 ? "설치된 울타리 네트워크 에셋이 없어요." : "찾는 에셋이 없어요.");
             const float Shot = Ux.Step40;
-            foreach (var p in found)
+            foreach (var one in found)
             {
+                var p = one.Info;
                 var r = new Rect(Pad - Gap, fy, w + Gap * 2f, Shot + Gap * 2f);
                 fy += r.height;
                 bool on = f.Asset == p.name;
@@ -332,9 +341,15 @@ namespace RoadManager.Signs
                     else if (Draw.Hover(r)) Draw.Round(r, Pal.GroundRaised, Ux.RadiusCtrl);
                     Thumb(new Rect(Pad, r.y + Gap, Shot, Shot), p);
                     float x = Pad + Shot + Ux.Step12;
-                    Draw.TextFit(new Rect(x, r.y, r.xMax - Gap - x, r.height), Walls.Title(p), Ux.FontBody, on ? Look.PastelInk : Pal.InkTxt, on);
+                    Draw.TextFit(new Rect(x, r.y, r.xMax - Gap - x, r.height), one.Title, Ux.FontBody, on ? Look.PastelInk : Pal.InkTxt, on);
                 }
                 if (!Draw.Button(r) || on) continue;
+                string cannot = placed ? Walls.Why(p, f.Runs) : null;
+                if (cannot != null)
+                {
+                    Toast.Show(cannot, ToastKind.Info);
+                    continue;
+                }
                 string was = f.Asset;
                 f.Asset = p.name;
                 if (placed) Walls.Again(f, was);

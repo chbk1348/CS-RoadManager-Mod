@@ -53,6 +53,8 @@ namespace RoadManager.Signs
 
         /// <summary>그려 둔 것(그릴 때 만들고, 바뀌거나 지우면 버림).</summary>
         [NonSerialized] public SignModel Model;
+        /// <summary>모양을 만들다 실패함: 고칠 때까지 그리지 않음.</summary>
+        [NonSerialized] public bool Bad;
         /// <summary>전광판이 지금 보는 상황과 화면들.</summary>
         [NonSerialized] public Leds.State Now;
         [NonSerialized] public Page[] Pages;
@@ -72,7 +74,43 @@ namespace RoadManager.Signs
             s.To = (Dest[])To.Clone();
             s.Link = (int[])Link.Clone();
             s.Model = null;
+            s.Bad = false;
             return s;
+        }
+
+        /// <summary>한국 출구 예고를 화살표 판 ↔ 분기점 Y형으로 바꾼 사본. 나가는 쪽은 Y형의 오른쪽이고, 다른 쪽에 없는 칸은 빔.</summary>
+        public Sign Reshaped()
+        {
+            bool fork = Kind == Kind.KrAhead;
+            var s = Copy();
+            s.Kind = fork ? Kind.KrFork : Kind.KrAhead;
+            var d = Faces.Defs(s.Kind);
+            s.Text = new string[d.Length];
+            s.Link = new int[d.Length];
+            for (int i = 0; i < d.Length; i++) s.Text[i] = "";
+            // 화살표 판의 칸 → Y형의 칸
+            int[] a = { 0, 1, 2, 3, 6, 7 }, y = { 6, 7, 8, 9, 10, 11 };
+            for (int i = 0; i < a.Length; i++) s.Text[fork ? y[i] : a[i]] = Text[fork ? a[i] : y[i]];
+            s.Link[fork ? 6 : 0] = Link[fork ? 0 : 6];
+            if (fork && s.Text[11].Length > 0 && !s.Text[11].EndsWith("분기점")) s.Text[11] += "분기점";
+            return s;
+        }
+
+        /// <summary>출구점 안내판의 기둥을 바꿈. 글은 두고 모자란 칸만 늘림.</summary>
+        public void Restand(Kind k)
+        {
+            Kind = k;
+            var d = Faces.Defs(k);
+            int had = Text.Length;
+            if (had < d.Length)
+            {
+                Array.Resize(ref Text, d.Length);
+                Array.Resize(ref Link, d.Length);
+                for (int i = had; i < d.Length; i++) Text[i] = "";
+            }
+            if (!Faces.Twin(k)) return;
+            Ahead = false; // 갈라지는 끝에 서므로 거리를 안 적음
+            Distance = 0;
         }
 
         public string DistanceText => Far(Distance);
@@ -112,14 +150,17 @@ namespace RoadManager.Signs
                 w.Write(t.At.x); w.Write(t.At.y); w.Write(t.At.z);
                 w.Write(t.Distance);
             }
-            w.Write((byte)Array.FindAll(Link, l => l != 0).Length);
-            for (int i = 0; i < Link.Length; i++)
-                if (Link[i] != 0) { w.Write((byte)i); w.Write(Link[i]); }
+            // 저장(시뮬레이션 스레드) 중에 화면에서 바꿔도 센 수와 적는 수가 같게 사본으로
+            var link = (int[])Link.Clone();
+            w.Write((byte)Array.FindAll(link, l => l != 0).Length);
+            for (int i = 0; i < link.Length; i++)
+                if (link[i] != 0) { w.Write((byte)i); w.Write(link[i]); }
             w.Write(Set);
             w.Write(Goal.Set);
             w.Write(Goal.At.x); w.Write(Goal.At.y); w.Write(Goal.At.z);
             w.Write(Show);
             w.Write(Period);
+            w.Write(Ahead);
         }
 
         public static Sign Read(BinaryReader r)
@@ -141,7 +182,7 @@ namespace RoadManager.Signs
             s.Room = r.ReadSingle(); s.PostL = r.ReadSingle(); s.PostR = r.ReadSingle();
             s.FootL = r.ReadSingle(); s.FootR = r.ReadSingle(); s.LaneL = r.ReadSingle(); s.LaneR = r.ReadSingle();
             s.Lanes = r.ReadByte();
-            s.Ahead = Faces.Gantry(s.Kind) && s.Distance > 0;
+            s.Ahead = Faces.Gore(s.Kind) && s.Distance > 0;
             float sum = s.At.x + s.At.y + s.At.z + s.Yaw + s.Room + s.PostL + s.PostR + s.FootL + s.FootR + s.LaneL + s.LaneR;
             for (int i = 0; i < s.To.Length; i++)
             {
@@ -170,6 +211,8 @@ namespace RoadManager.Signs
                 s.Show = r.ReadByte();
                 s.Period = r.ReadByte();
             }
+            // 길이 끊겨 거리가 0 인 채 저장해도 거리 적기를 켜 둔 것은 남게
+            if (r.BaseStream.Position < r.BaseStream.Length) s.Ahead = r.ReadBoolean() && Faces.Gore(s.Kind);
             return s;
         }
     }
@@ -236,7 +279,7 @@ namespace RoadManager.Signs
                 if (whole != null)
                 {
                     // 통째로 못 읽은 원본은 따로 옮겨 두고 새로 놓은 것만 본 키에
-                    serializableDataManager.SaveData(Key + ".Unread", whole);
+                    Aside(serializableDataManager, Key, whole);
                     whole = null;
                 }
                 if (all.Length + unread.Count > 0) serializableDataManager.SaveData(Key, Pack(all, unread));
@@ -246,6 +289,14 @@ namespace RoadManager.Signs
             {
                 CSModernLog.Exception(e, "안내판 저장 쓰기");
             }
+        }
+
+        /// <summary>못 읽은 원본을 빈 이름으로 옮겨 둠(전에 옮겨 둔 것을 덮지 않음).</summary>
+        internal static void Aside(ISerializableData to, string key, byte[] data)
+        {
+            string name = key + ".Unread";
+            for (int i = 2; i < 10 && to.LoadData(name) != null; i++) name = key + ".Unread" + i;
+            to.SaveData(name, data);
         }
 
         internal static byte[] Pack(Sign[] all, List<byte[]> raw)

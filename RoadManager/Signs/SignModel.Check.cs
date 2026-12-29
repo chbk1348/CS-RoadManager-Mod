@@ -14,17 +14,34 @@ namespace RoadManager.Signs
         internal static string SelfCheck(byte[] file, string dump)
         {
             parts = Read(file);
-            for (int k = 0; k <= (int)Kind.KrLedPost; k++)
+            for (int k = 0; k <= (int)Kind.JpTwin; k++)
                 for (int lanes = 1; lanes <= 6; lanes++)
                     foreach (bool left in new[] { false, true })
                     {
                         string bad = !Faces.Placed((Kind)k) ? null : CheckOne((Kind)k, lanes, left, dump);
                         if (bad != null) return $"{(Kind)k} {lanes}차로 {(left ? "왼쪽" : "오른쪽")}: {bad}";
                     }
+            for (int lanes = 7; lanes <= 14; lanes += 7)
+                foreach (var k in new[] { Kind.KrGantry, Kind.JpGantry, Kind.KrLedGantry })
+                {
+                    string bad = CheckOne(k, lanes, false, null);
+                    if (bad != null) return $"{k} {lanes}차로: {bad}";
+                }
             // 옆 도로 차로 앞에서 멈춤 · 멀면 끝선 자리 그대로 · 겹치는 갈림길과 좁은 가운데 선은 무시
             if (SignTool.Between(6f, 8f, 8.9f, 0f) != 7f || SignTool.Between(6f, 20f, 8.9f, 0f) != 8.9f || SignTool.Between(6f, 5f, 8.9f, 0f) != 8.9f || SignTool.Between(-0.2f, 0.2f, 8.9f, 1f) != 8.9f) return "문형 기둥 자리";
             string way = CheckRoute();
             if (way != null) return "거리: " + way;
+            var arrow = Sign.New(Kind.KrAhead);
+            arrow.Link[0] = 9;
+            Sign fork = arrow.Reshaped(), back = fork.Reshaped();
+            if (!Faces.Korean(fork.Kind) || fork.Text[8] != "새솔" || fork.Text[11] != "새솔분기점" || fork.Text[3] != "" || fork.Link[6] != 9 || back.Kind != Kind.KrAhead || back.Link[0] != 9 || back.Text[3] != "Saesol" || back.Text[6] != "7" || back.Text.Length != arrow.Text.Length) return "출구 예고 모양 바꾸기";
+            var stand = Sign.New(Kind.KrGantry);
+            string was = string.Join("|", stand.Text);
+            stand.Ahead = true;
+            stand.Restand(Kind.KrTwin);
+            if (stand.Text.Length != Faces.Defs(Kind.KrTwin).Length || stand.Link.Length != stand.Text.Length || stand.Ahead || !string.Join("|", stand.Text).StartsWith(was)) return "기둥 바꾸기";
+            for (int i = 0; i < Faces.Defs(Kind.KrGantry).Length; i++)
+                if (Faces.Defs(Kind.KrGantry)[i].Type != Faces.Defs(Kind.KrTwin)[i].Type) return "기둥 양쪽의 칸 " + i;
             string line = Roads.Check.Run();
             if (line != null) return "노선: " + line;
             string flow = Traffic.Check.Run();
@@ -88,19 +105,23 @@ namespace RoadManager.Signs
             s.PostL = -edge - 0.9f;
             s.PostR = edge + 0.9f;
             s.Room = Mathf.Max(1.8f, Mathf.Min(2, lanes) * 3.6f * 0.92f);
-            s.Distance = 300;
+            s.Distance = left ? 0 : 300;
             for (int i = 0; i < s.To.Length; i++) s.To[i] = new Dest { Set = i != 1, At = new Vector3(i, 2f, -3f), Distance = 4200 * i };
             s.Yaw = 30f;
             s.Set = 4;
             s.Show = 5;
             s.Period = 7;
+            s.Ahead = Faces.Gore(k);
             s.Goal = new Dest { Set = true, At = new Vector3(7f, 8f, 9f) };
             var raw = new List<byte[]>();
             var back = SignSave.Unpack(SignSave.Pack(new[] { s, s }, raw), raw);
-            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
+            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
             s = back[0];
             var all = Arrange(s);
             if (all.Length == 0) return "판 없음";
+            if ((Faces.Pole(k) || k == Kind.KrFork) && (all.Length != 2 || all[1].Y < all[0].Y + all[0].Plate.Tall(all[0].Width) || all[1].Width > all[0].Width + 0.01f || Mathf.Sign(all[0].X) != (left ? 1f : -1f))) return "출구점 판과 이름판";
+            if (Faces.Twin(k) && (all.Length != 3 || Mathf.Sign(all[0].X) != (left ? -1f : 1f) || Mathf.Sign(all[1].X) != Mathf.Sign(all[0].X) || Mathf.Sign(all[2].X) == Mathf.Sign(all[0].X) || all[2].Y != all[0].Y)) return "기둥 양쪽의 판";
+            if (!Faces.Gantry(k) && !Faces.Led(k) && Mast(s, float.MaxValue).Length == 0) return "미리보기 판 없음";
             for (int i = 0; i < all.Length; i++)
             {
                 var a = all[i];

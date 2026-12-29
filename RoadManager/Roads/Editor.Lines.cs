@@ -197,7 +197,7 @@ namespace RoadManager.Signs
             string key = (l.Japan ? "j" : "k") + (int)l.Kind + l.No + (l.Japan && l.Kind == LineKind.Highway ? "\n" + l.Name + "\n" + l.Roman : "");
             if (badges.TryGetValue(key, out var t)) return t;
             // 글자를 칠 때마다 새 그림이 생기므로 넘치면 비움
-            if (badges.Count > 64) DropBadges();
+            if (badges.Count > 64 + Lines.All.Length) DropBadges();
             World.Busy();
             var p = Faces.Badge(l);
             return badges[key] = p == null ? null : SignModel.Clear(p, !l.Japan, p.W > 100f ? 256 : 128);

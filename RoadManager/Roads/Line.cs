@@ -287,7 +287,7 @@ namespace RoadManager.Roads
             {
                 if (whole != null)
                 {
-                    serializableDataManager.SaveData(Key + ".Unread", whole);
+                    SignSave.Aside(serializableDataManager, Key, whole);
                     whole = null;
                 }
                 var all = Lines.All;

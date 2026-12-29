@@ -28,22 +28,20 @@ namespace RoadManager.Roads
         internal static void Sync()
         {
             var want = new Dictionary<ushort, string>();
-            var labels = new HashSet<string>();
-            foreach (var l in Lines.All) labels.Add(l.Label);
-            if (!Off)
-                for (var k = LineKind.Highway; k <= LineKind.Local; k++)
-                    foreach (var l in Lines.All)
-                    {
-                        if (l.Kind != k || l.Label.Length == 0) continue;
-                        foreach (var p in new[] { l.There, l.Back })
-                            foreach (var s in p.Steps)
-                                if (!want.ContainsKey(s.Seg)) want.Add(s.Seg, l.Label);
-                    }
+            bool off = Off;
+            for (var k = LineKind.Highway; k <= LineKind.Local; k++)
+                foreach (var l in Lines.All)
+                {
+                    if (l.Kind != k || l.Label.Length == 0) continue;
+                    foreach (var p in new[] { l.There, l.Back })
+                        foreach (var s in p.Steps)
+                            if (!want.ContainsKey(s.Seg)) want.Add(s.Seg, l.Label);
+                }
             Singleton<SimulationManager>.instance.AddAction(() =>
             {
                 try
                 {
-                    int n = Apply(Kept, want, labels, Get, Set);
+                    int n = Apply(Kept, want, off, Get, Set, Beside);
                     if (n > 0) CSModernLog.Info($"도로 이름 {n}곳을 노선에 맞춤");
                 }
                 catch (Exception e)
@@ -64,23 +62,31 @@ namespace RoadManager.Roads
             return Singleton<InstanceManager>.instance.GetName(who) ?? "";
         }
 
+        /// <summary>양 끝에서 맞닿은 구간들.</summary>
+        static List<ushort> Beside(ushort id)
+        {
+            var net = Singleton<NetManager>.instance;
+            var all = new List<ushort>();
+            foreach (ushort node in new[] { net.m_segments.m_buffer[id].m_startNode, net.m_segments.m_buffer[id].m_endNode })
+                for (int k = 0; k < 8; k++)
+                {
+                    ushort s = net.m_nodes.m_buffer[node].GetSegment(k);
+                    if (s != 0 && s != id) all.Add(s);
+                }
+            return all;
+        }
+
         static void Set(ushort id, string name) => Singleton<NetManager>.instance.SetSegmentNameImpl(id, name);
 
-        /// <summary>바꾼 수를 돌려줌. labels = 우리 노선들의 이름(도로를 업그레이드해 우리 이름만 물려받은 구간을 알아봄).</summary>
-        internal static int Apply(Dictionary<ushort, Was> kept, Dictionary<ushort, string> want, HashSet<string> labels, Func<ushort, string> get, Action<ushort, string> set)
+        /// <summary>바꾼 수를 돌려줌. off = 새로 붙이지 않고 모두 되돌림. beside = 맞닿은 구간들.</summary>
+        internal static int Apply(Dictionary<ushort, Was> kept, Dictionary<ushort, string> want, bool off, Func<ushort, string> get, Action<ushort, string> set, Func<ushort, List<ushort>> beside)
         {
             int n = 0;
-            foreach (ushort id in new List<ushort>(kept.Keys))
-            {
-                if (want.ContainsKey(id)) continue;
-                // 그 사이 손으로 고친 이름은 그대로 둠
-                if (get(id) == kept[id].Now)
-                {
-                    set(id, kept[id].Old);
-                    n++;
-                }
-                kept.Remove(id);
-            }
+            // 업그레이드하거나 쪼갠 구간은 번호가 바뀌고 우리가 붙인 이름만 물려받음. 없어진 구간의 원래 이름을 이어 줌
+            var lost = new List<Was>();
+            foreach (var k in kept)
+                if (get(k.Key) != k.Value.Now) lost.Add(k.Value);
+            var names = new Dictionary<ushort, string>(want.Count);
             foreach (var w in want)
             {
                 string now = get(w.Key);
@@ -90,14 +96,47 @@ namespace RoadManager.Roads
                     continue;
                 }
                 bool ours = kept.TryGetValue(w.Key, out var was) && was.Now == now;
-                if (!ours) was.Old = labels.Contains(now) ? "" : now;
-                was.Now = w.Value;
+                if (!ours) was.Old = Before(now, w.Key, lost, kept, beside);
+                was.Now = off ? now : w.Value;
+                names[w.Key] = now;
                 kept[w.Key] = was;
-                if (now == w.Value) continue;
-                set(w.Key, w.Value);
+            }
+            foreach (ushort id in new List<ushort>(kept.Keys))
+            {
+                if (!off && want.ContainsKey(id)) continue;
+                // 그 사이 손으로 고친 이름은 그대로 둠
+                if (kept[id].Old != kept[id].Now && get(id) == kept[id].Now)
+                {
+                    set(id, kept[id].Old);
+                    n++;
+                }
+                kept.Remove(id);
+            }
+            if (off) return n;
+            foreach (var w in names)
+            {
+                if (w.Value == want[w.Key]) continue;
+                set(w.Key, want[w.Key]);
                 n++;
             }
             return n;
+        }
+
+        /// <summary>처음 보는 구간의 원래 이름. 없어진 구간이 쓰던 우리 이름을 달고 있으면 그 구간의 원래 이름(여럿이면 옆 구간과 같은 것), 아니면 지금 이름.</summary>
+        static string Before(string now, ushort id, List<Was> lost, Dictionary<ushort, Was> kept, Func<ushort, List<ushort>> beside)
+        {
+            string old = null;
+            bool many = false;
+            foreach (var l in lost)
+            {
+                if (l.Now != now || now.Length == 0) continue;
+                many |= old != null && old != l.Old;
+                old ??= l.Old;
+            }
+            if (many)
+                foreach (ushort s in beside(id))
+                    if (kept.TryGetValue(s, out var k) && k.Now == now && lost.Exists(l => l.Now == now && l.Old == k.Old)) return k.Old;
+            return old ?? now;
         }
 
         /// <summary>이 노선으로 이름이 바뀌는 길의 수(all)와 그 가운데 직접 지은 이름의 수(own).</summary>

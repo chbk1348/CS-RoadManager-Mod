@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace RoadManager.Roads
@@ -240,6 +241,8 @@ namespace RoadManager.Roads
 
         static int Arm(float deg) => deg > 30f ? 1 : deg < -30f ? -1 : 0;
 
+        static readonly HashSet<ushort> passed = new();
+
         /// <summary>
         /// 앞으로 곧은 길을 따라가며 첫 막힌 곳까지 거리(at)와 막힌 길이. left = 지금 구간에서 node 까지 남은 거리.
         /// 막힌 사이의 짧은 틈(150m)은 이어진 것으로 봄. 막힌 곳이 없으면 false.
@@ -247,6 +250,7 @@ namespace RoadManager.Roads
         public bool Queue(ushort seg, ushort node, float left, float reach, Func<ushort, bool, bool> jam, out float at, out float length, out ushort where)
         {
             float done = 0f, gap = 0f;
+            passed.Clear();
             at = length = 0f;
             where = 0;
             for (int i = 0; i < Most && (done < reach || where != 0); i++)
@@ -261,7 +265,8 @@ namespace RoadManager.Roads
                 else if (where != 0 && (gap += len) > 150f) break;
                 done += len;
                 seg = Next(node, seg);
-                if (seg == 0) break;
+                // 고리 길을 한 바퀴 돌면 끝
+                if (seg == 0 || !passed.Add(seg)) break;
                 node = Other(seg, node);
             }
             return where != 0;

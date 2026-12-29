@@ -118,6 +118,8 @@ namespace RoadManager
                 s.Prop.m_angle = s.Angle;
             }
             swaps.Clear();
+            foreach (var p in new[] { arm, ped })
+                if (p != null) UnityEngine.Object.Destroy(p.m_generatedInfo);
             arm = ped = source = null;
             Free();
             if (holder != null) UnityEngine.Object.Destroy(holder);

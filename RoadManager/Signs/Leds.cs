@@ -48,6 +48,8 @@ namespace RoadManager.Signs
             /// <summary>앞길 첫 정체까지 거리와 길이(m, 길이 0 = 정체 없음), 그 자리 이름, 지금 길 이름.</summary>
             public float Far, Length;
             public string Place, Road;
+            /// <summary>아직 교통을 재지 못함: 정체도 원활도 말하지 않음.</summary>
+            public bool Blind;
         }
 
         // ---------------- 문구
@@ -60,7 +62,7 @@ namespace RoadManager.Signs
             return n;
         }
 
-        static string M(float m) => m < 1000f ? Mathf.Max(100, Mathf.RoundToInt(m / 100f) * 100) + "m" : (m / 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "km";
+        static string M(float m) => m < 950f ? Mathf.Max(100, Mathf.RoundToInt(m / 100f) * 100) + "m" : (m / 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "km";
 
         /// <summary>지금 보일 화면들(차례대로). 보일 것이 없으면 빈 배열.</summary>
         internal static Page[] Pages(Kind kind, int show, string[] words, State s)
@@ -85,7 +87,7 @@ namespace RoadManager.Signs
                 if (kor) Add(Topic.Disaster, One("재난 대피 중", Red), One("안내에 따라 이동", Orange));
                 else Add(Topic.Disaster, One("避難指示中", Red), One("走行注意", Orange));
             }
-            if (On(Topic.Jam))
+            if (On(Topic.Jam) && !s.Blind)
             {
                 string far = M(s.Far), place = s.Place ?? "";
                 bool here = s.Far < 100f;
@@ -167,6 +169,7 @@ namespace RoadManager.Signs
                     uint v = a.Pixels[y / Zoom * a.W + x / Zoom];
                     c[y * w + x] = x % Zoom == Zoom - 1 || y % Zoom == Zoom - 1 ? (v >> 1 & 0x7F7F7F) + (v >> 3 & 0x1F1F1F) : v;
                 }
+            a.Done();
             return c;
         }
 
@@ -186,17 +189,8 @@ namespace RoadManager.Signs
                 painted = Time.frameCount;
                 Trim();
                 var v = Matrix(page?.Kind ?? kind, page, out int w, out int h);
-                var c = new Color32[v.Length];
-                for (int i = 0; i < v.Length; i++)
-                {
-                    int to = (h - 1 - i / w) * w + i % w;
-                    c[to].r = (byte)(v[i] >> 16);
-                    c[to].g = (byte)(v[i] >> 8);
-                    c[to].b = (byte)v[i];
-                    c[to].a = 255;
-                }
                 var t = new Texture2D(w, h, TextureFormat.RGB24, true) { name = "전광판 화면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
-                t.SetPixels32(c);
+                SignModel.Bands(t, v, w, h);
                 t.Apply(true, false);
                 t.Compress(false);
                 t.Apply(false, true);
@@ -264,7 +258,7 @@ namespace RoadManager.Signs
         static State Around(Sign s)
         {
             var w = Singleton<WeatherManager>.instance;
-            var now = new State { Evacuating = Singleton<DisasterManager>.instance.IsEvacuating(s.At) };
+            var now = new State { Evacuating = Singleton<DisasterManager>.instance.IsEvacuating(s.At), Blind = !Speeds.Known };
             if (w.m_currentRain > 0.2f) now.Weather = w.m_properties != null && w.m_properties.m_rainIsSnow ? 2 : 1;
             else if (w.m_currentFog > 0.2f) now.Weather = 3;
             if (!Route.Road(s, out ushort seg, out var mid, out bool toEnd)) return now;

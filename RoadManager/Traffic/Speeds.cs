@@ -29,12 +29,16 @@ namespace RoadManager.Traffic
         static float[] cars, ratio, speed, nowCars, nowRatio, nowSpeed;
         static int at;
         static uint since;
-        static float cityCars, citySpeed, sumCars, sumSpeed, wait;
+        /// <summary>warm = 지금까지 섞인 몫(0 → 1). 막 재기 시작했을 때 차 수가 적게 나오는 것을 바로잡음.</summary>
+        static float cityCars, citySpeed, sumCars, sumSpeed, wait, warm;
 
         /// <summary>도시 평균 속도(km/h) 기록, 뒤가 새것.</summary>
         internal static readonly List<float> History = new();
 
-        internal static bool Ready => cityCars > 0.5f;
+        /// <summary>빨간불에 선 줄을 정체로 보지 않을 만큼 섞임(게임 시간 28초쯤).</summary>
+        internal static bool Known => warm > 0.5f && fails < Give;
+
+        internal static bool Ready => Known && cityCars > 0.5f;
 
         internal static float CitySpeed => citySpeed / Mathf.Max(0.01f, cityCars);
 
@@ -46,7 +50,7 @@ namespace RoadManager.Traffic
             float n = cars == null ? 0f : cars[slot];
             share = n > 1e-4f ? ratio[slot] / n : 1f;
             kmh = n > 1e-4f ? speed[slot] / n : 0f;
-            return n;
+            return n / Mathf.Max(0.01f, warm);
         }
 
         internal static void Clear()
@@ -54,17 +58,20 @@ namespace RoadManager.Traffic
             cars = ratio = speed = nowCars = nowRatio = nowSpeed = null;
             at = 0;
             since = 0;
-            cityCars = citySpeed = sumCars = sumSpeed = wait = 0f;
+            cityCars = citySpeed = sumCars = sumSpeed = wait = warm = 0f;
             History.Clear();
             limit = null;
-            asked = failed = false;
+            asked = false;
+            fails = 0;
         }
 
-        static bool failed;
+        /// <summary>실패한 횟수. 도로를 고치는 순간과 겹친 한 번은 넘기고, 거듭되면 그만 잼.</summary>
+        static int fails;
+        const int Give = 5;
 
         internal static void Tick()
         {
-            if (failed) return;
+            if (fails >= Give) return;
             try
             {
                 var sim = Singleton<SimulationManager>.instance;
@@ -97,8 +104,9 @@ namespace RoadManager.Traffic
             }
             catch (Exception e)
             {
-                failed = true;
-                CSModernLog.Exception(e, "교통 재기 · 이 도시에서는 그만 잼");
+                at++;
+                fails++;
+                CSModernLog.Exception(e, fails < Give ? "교통 재기 · 이 차는 넘김" : "교통 재기 · 이 도시에서는 그만 잼");
             }
         }
 
@@ -117,6 +125,13 @@ namespace RoadManager.Traffic
             var lane = road.m_lanes[pos.m_lane];
             uint id = PathManager.GetLaneID(pos);
             if (id == 0) return;
+            // 공원 구역의 저속 정책으로 느린 차는 막힌 것이 아니므로 재지 않음(TM:PE 는 게임과 다른 속도를 써서 견줄 값도 다름)
+            if (!road.m_netAI.IsHighway() && !road.m_netAI.IsTunnel() && !road.IsPedestrianZoneOrPublicTransportRoad())
+            {
+                var parks = Singleton<DistrictManager>.instance;
+                byte park = parks.GetPark(v.GetLastFramePosition());
+                if (park != 0 && (parks.m_parks.m_buffer[park].m_parkPolicies & DistrictPolicies.Park.SlowDriving) != 0) return;
+            }
             // 게임의 VehicleAI.CalculateTargetSpeed 와 같은 식
             float free = Mathf.Min(Mathf.Min(1000f / (1f + net.m_lanes.m_buffer[id].m_curve * 1000f / info.m_turning) + 2f, 8f * Limit(id, lane)), info.m_maxSpeed);
             if (free < 0.1f) return;
@@ -133,6 +148,7 @@ namespace RoadManager.Traffic
         static void Blend(float dt)
         {
             float keep = Mathf.Exp(-dt / Mix), add = 1f - keep;
+            warm = warm * keep + add;
             for (int i = 0; i < cars.Length; i++)
             {
                 if (nowCars[i] == 0f && cars[i] == 0f) continue;

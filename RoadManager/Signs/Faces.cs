@@ -3,8 +3,8 @@ using System.Collections.Generic;
 
 namespace RoadManager.Signs
 {
-    /// <summary>안내판 종류. 세이브에 번호로 남으므로 차례를 바꾸지 않음. 짝수 = 한국. 거리 표지(Post)는 노선에서 만들고, 한 벌(Set)은 여러 판에 나눠 넣을 글을 받는 자리라 둘 다 저장하지 않음.</summary>
-    internal enum Kind { KrGuide, JpGuide, KrGantry, JpGantry, KrAhead, JpAhead, KrMiles, JpMiles, KrPost, JpPost, KrOut, JpEnter, KrEntry, JpLedGantry, KrLedGantry, JpLedPost, KrLedPost, JpExitSet, KrExitSet, JpGateSet, KrGateSet }
+    /// <summary>안내판 종류. 세이브에 번호로 남으므로 차례를 바꾸지 않음. 짝수 = 한국(KrFork 만 예외). 거리 표지(Post)는 노선에서 만들고, 한 벌(Set)은 여러 판에 나눠 넣을 글을 받는 자리라 둘 다 저장하지 않음.</summary>
+    internal enum Kind { KrGuide, JpGuide, KrGantry, JpGantry, KrAhead, JpAhead, KrMiles, JpMiles, KrPost, JpPost, KrOut, JpEnter, KrEntry, JpLedGantry, KrLedGantry, JpLedPost, KrLedPost, JpExitSet, KrExitSet, JpGateSet, KrGateSet, JpExitPole, KrExitPole, KrFork, KrTwin, JpTwin }
 
     internal enum Field { Text, Roman, Route, Number, Side, Place, Turn }
 
@@ -65,7 +65,7 @@ namespace RoadManager.Signs
         {
             new("곧은 쪽", "방향", Field.Side, "동E"), K("곧은 쪽", "e"), No("곧은 쪽", "60"), T("곧은 쪽", "지명", "북항"), R("곧은 쪽", "Bukhang"),
             No("나들목", "7"), T("나들목", "이름", "새솔"),
-            K("나가는 쪽", "n"), No("나가는 쪽", "5"), T("나가는 쪽", "지명", "새솔"), R("나가는 쪽", "Saesol"),
+            K("나가는 쪽", "n"), No("나가는 쪽", "5"), T("나가는 쪽", "지명", "새솔"), R("나가는 쪽", "Saesol"), new("나가는 쪽", "방향", Field.Side, ""),
         };
 
         static readonly FieldDef[] jpGantry =
@@ -80,6 +80,22 @@ namespace RoadManager.Signs
         {
             K("나가는 쪽", "n"), No("나가는 쪽", "5"), T("나가는 쪽", "지명", "새솔"), R("나가는 쪽", "Saesol"), T("나가는 쪽 둘째", "지명", ""), R("나가는 쪽 둘째", ""),
             No("나들목", "7"), T("나들목", "이름", "새솔"),
+        };
+
+        // 앞 열두 칸은 krGantry 와 같은 차례(기둥을 바꿔도 글이 남게)
+        static readonly FieldDef[] krTwin =
+        {
+            new("곧은 쪽", "방향", Field.Side, ""), K("곧은 쪽", ""), No("곧은 쪽", ""), T("곧은 쪽", "지명", "새솔신도시"), R("곧은 쪽", "Saesol New Town"),
+            No("나들목", "1"), T("나들목", "이름", "새솔분기점"),
+            K("나가는 쪽", "e"), No("나가는 쪽", "60"), T("나가는 쪽", "지명", "북항"), R("나가는 쪽", "Bukhang"), new("나가는 쪽", "방향", Field.Side, ""), T("나가는 쪽", "도로 이름", ""),
+            T("나가는 쪽 둘째", "지명", ""), R("나가는 쪽 둘째", ""),
+        };
+
+        static readonly FieldDef[] krFork =
+        {
+            new("왼쪽", "방향", Field.Side, "서W"), K("왼쪽", "e"), No("왼쪽", "60"), T("왼쪽", "지명", "강변"), R("왼쪽", "Gangbyeon"),
+            new("오른쪽", "방향", Field.Side, "동E"), K("오른쪽", "e"), No("오른쪽", "15"), T("오른쪽", "지명", "북항"), R("오른쪽", "Bukhang"),
+            No("분기점", "5"), T("분기점", "이름", "새솔분기점"),
         };
 
         static readonly FieldDef[] jpAhead =
@@ -144,16 +160,16 @@ namespace RoadManager.Signs
             No("곧은 쪽", "E4"), T("곧은 쪽", "도로 이름", "北部道"), R("곧은 쪽", "HOKUBU EXP"), T("곧은 지명", "지명", "北中央JCT."), R("곧은 지명", "Kita-Chuo"),
         };
 
-        static readonly FieldDef[][] defs = { krGuide, jpGuide, krGantry, jpGantry, krAhead, jpAhead, krMiles, jpMiles, post, post, krOut, jpEnter, krEntry, jpLed, krLed, jpLed, krLed, jpExitSet, krExitSet, jpGateSet, krGateSet };
+        static readonly FieldDef[][] defs = { krGuide, jpGuide, krGantry, jpGantry, krAhead, jpAhead, krMiles, jpMiles, post, post, krOut, jpEnter, krEntry, jpLed, krLed, jpLed, krLed, jpExitSet, krExitSet, jpGateSet, krGateSet, jpGantry, krGantry, krFork, krTwin, jpGantry };
 
         public static FieldDef[] Defs(Kind k) => defs[(int)k];
 
-        public static bool Korean(Kind k) => ((int)k & 1) == 0;
+        public static bool Korean(Kind k) => ((int)k & 1) == 0 || k == Kind.KrFork;
 
         public static bool Miles(Kind k) => k is Kind.KrMiles or Kind.JpMiles;
 
         /// <summary>세이브에 넣는 종류(놓을 수 있는 판).</summary>
-        public static bool Placed(Kind k) => k <= Kind.KrLedPost && !Post(k);
+        public static bool Placed(Kind k) => k <= Kind.KrLedPost && !Post(k) || k is >= Kind.JpExitPole and <= Kind.JpTwin;
 
         public static bool Led(Kind k) => k is >= Kind.JpLedGantry and <= Kind.KrLedPost;
 
@@ -162,7 +178,21 @@ namespace RoadManager.Signs
 
         public static bool Post(Kind k) => k is Kind.KrPost or Kind.JpPost;
 
-        public static bool Exit(Kind k) => k is Kind.KrAhead or Kind.JpAhead;
+        public static bool Exit(Kind k) => k is Kind.KrAhead or Kind.JpAhead or Kind.KrFork;
+
+        /// <summary>출구점을 문형 대신 기둥 하나에 단 것(편지식). 글 칸은 문형과 같고 갈라지는 쪽 판만 보임.</summary>
+        public static bool Pole(Kind k) => k is Kind.KrExitPole or Kind.JpExitPole;
+
+        /// <summary>갈라지는 끝에 선 기둥 하나의 양쪽에 곧은 쪽 판과 나가는 쪽 판을 단 것.</summary>
+        public static bool Twin(Kind k) => k is Kind.KrTwin or Kind.JpTwin;
+
+        /// <summary>출구점 안내판(문형 · 기둥 하나): 나가는 곳까지 거리를 켜고 끔.</summary>
+        public static bool Gore(Kind k) => k is Kind.KrGantry or Kind.JpGantry || Pole(k);
+
+        /// <summary>같은 나라의 출구점 안내판. stand = 문형(0) · 기둥 한쪽(1) · 기둥 양쪽(2).</summary>
+        public static Kind Gore(bool korean, int stand) => stand == 2 ? korean ? Kind.KrTwin : Kind.JpTwin : stand == 1 ? korean ? Kind.KrExitPole : Kind.JpExitPole : korean ? Kind.KrGantry : Kind.JpGantry;
+
+        public static int Stand(Kind k) => Twin(k) ? 2 : Pole(k) ? 1 : 0;
 
         /// <summary>목적지까지 거리를 적는 줄 수.</summary>
         public static int Rows(Kind k) => Miles(k) ? 3 : 0;
@@ -217,11 +247,13 @@ namespace RoadManager.Signs
 
         static float KrMark(string[] f, int type, float h) => f[type] == "e" ? h : h * 0.72f;
 
-        /// <summary>갈림길 화살촉: 끝점 · 방향 · 길 굵기.</summary>
-        static void Head(Painter p, float x, float y, float deg, float w)
+        /// <summary>경로에 넣을 수(소수점이 쉼표인 윈도우에서도 점으로).</summary>
+        static string F(float v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>갈림길 화살촉: 끝점 · 방향 · 길 굵기. blunt = 굵은 길(422 Y형)의 뭉툭한 촉.</summary>
+        static void Head(Painter p, float x, float y, float deg, float w, bool blunt = false)
         {
-            float h = w * 1.22f, b = w * 1.95f, n = w * 1.5f;
-            string F(float v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            float h = w * (blunt ? 1.1f : 1.22f), b = w * (blunt ? 1.5f : 1.95f), n = w * (blunt ? 1.2f : 1.5f);
             p.Push(x, y, 1f, deg);
             p.Path($"M0 0L{F(h * .92f)} {F(b * .84f)}Q{F(h * 1.1f)} {F(b * 1.06f)} {F(h * .8f)} {F(b)}L{F(w / 2)} {F(n)}V{F(n + 1.5f)}H{F(-w / 2)}V{F(n)}L{F(-h * .8f)} {F(b)}Q{F(-h * 1.1f)} {F(b * 1.06f)} {F(-h * .92f)} {F(b * .84f)}Z", W);
             p.Pop();
@@ -454,14 +486,16 @@ namespace RoadManager.Signs
             });
         }
 
-        /// <summary>422 출구점 · 출구 예고(dist 가 있으면). at = 노선 종류 칸 번호, two = 둘째 지명 칸이 있음(적으면 판이 넓어짐).</summary>
-        public static Plate KrExit(string[] f, int at, bool two, string dist)
+        /// <summary>422 출구점 · 출구 예고(dist 가 있으면). at = 노선 종류 칸 번호, side = 방향 칸(분기점 422-5B, 없으면 -1), two = 둘째 지명 칸이 있음(적으면 판이 넓어짐).</summary>
+        public static Plate KrExit(string[] f, int at, bool two, string dist, int side = -1)
         {
             two = two && f[at + 4].Length > 0;
             float w = two ? 410f : 300f;
             return Board(w, 186f, KrGreen, two ? 6.3f : 4.6f, 8f, p =>
             {
-                KrRoute(p, f, at, at + 1, 56f, 96f, KrMark(f, at, 66f));
+                float y = side >= 0 && f[side].Length > 0 ? 104f : 96f;
+                KrRoute(p, f, at, at + 1, 56f, y, KrMark(f, at, 66f));
+                if (side >= 0) KrSide(p, f, side, 56f, y, 66f);
                 if (two)
                 {
                     KrLine(p, f, at + 2, 100f, 82f, 44f, 196f);
@@ -477,6 +511,61 @@ namespace RoadManager.Signs
                 p.Text(w - 20f, 164f, 28f, dist, W, 1, 84f, true);
             });
         }
+
+        /// <summary>양쪽 판의 곧은 쪽: 왼쪽에 위로 가는 화살표, 노선을 적으면 지명 위에. 치수는 사용자가 준 실물 사진에서 잼.</summary>
+        public static Plate KrAlong(string[] f) => Board(300f, 260f, KrGreen, 3.7f, 8f, p =>
+        {
+            p.Path("M35 216V80H21L46 42L71 80H57V216Z", W);
+            bool mark = f[1].Length > 0 && f[2].Length > 0;
+            float y = mark ? 172f : 132f;
+            if (mark) KrRoute(p, f, 1, 2, 184f, 92f, KrMark(f, 1, 70f));
+            if (mark) KrSide(p, f, 0, 184f, 92f, 70f);
+            Txt(p, f, 3, 184f, y, 44f, 0, 200f);
+            Txt(p, f, 4, 184f, y + 44f, 34f, 0, 200f, true);
+        });
+
+        /// <summary>양쪽 판의 나가는 쪽: 위에 파란 도로 이름, 지명 하나나 둘, 옆에 노선과 화살표(right = 오른쪽으로 나감).</summary>
+        public static Plate KrOff(string[] f, bool right) => Board(300f, 260f, KrGreen, 3.7f, 8f, p =>
+        {
+            bool name = f[12].Length > 0, two = f[9].Length > 0 && f[13].Length > 0;
+            float tx = right ? 22f : 278f, rx = right ? 248f : 52f, top = name ? 0f : -24f;
+            int align = right ? -1 : 1;
+            if (name)
+            {
+                p.Rect(12f, 14f, 276f, 48f, W);
+                p.Rect(14f, 16f, 272f, 44f, 0x2B3FA8);
+                Txt(p, f, 12, 150f, 50f, 34f, 0, 258f);
+            }
+            KrRoute(p, f, 7, 8, rx, 132f + top, KrMark(f, 7, 72f));
+            if (f[7].Length > 0 && f[8].Length > 0) KrSide(p, f, 11, rx, 132f + top, 72f);
+            float y = two ? 112f + top : 146f + top;
+            for (int i = 9; i <= 13; i += 4)
+            {
+                if (f[i].Length == 0) continue;
+                Txt(p, f, i, tx, y, 42f, align, 176f);
+                Txt(p, f, i + 1, tx, y + 34f, 30f, align, 176f, true);
+                y += 88f;
+            }
+            Arrow(p, ExitArrow, right ? 226f : 74f, 230f, 62f, right ? 45f : -45f);
+        });
+
+        /// <summary>422-1C · 2C 직결 분기점 예고: 두 갈래로 갈라지는 길과 양쪽 노선 · 지명, 아래에 거리.</summary>
+        public static Plate KrFork(string[] f, string dist) => Board(400f, 220f, KrGreen, 6.1f, 8f, p =>
+        {
+            for (int i = 0; i <= 5; i += 5)
+            {
+                float x = i == 0 ? 66f : 334f;
+                KrRoute(p, f, i + 1, i + 2, x, 82f, KrMark(f, i + 1, 64f));
+                KrSide(p, f, i, x, 82f, 64f);
+                Txt(p, f, i + 3, x, 150f, 38f, 0, 108f);
+                Txt(p, f, i + 4, x, 186f, 30f, 0, 104f, true);
+            }
+            p.Way("M200 173C199 139 186 124 144 82L138 76", 18f, W);
+            p.Way("M200 173C201 139 214 124 256 82L262 76", 18f, W);
+            Head(p, 124f, 62f, -45f, 18f, true);
+            Head(p, 276f, 62f, 45f, 18f, true);
+            p.Text(200f, 206f, 27f, dist, W, 0, 90f, true);
+        });
 
         /// <summary>한 줄에 지명과 로마자.</summary>
         static void KrLine(Painter p, string[] f, int i, float x, float y, float size, float max)
@@ -552,7 +641,7 @@ namespace RoadManager.Signs
         {
             const float t = 13f, h = t * 2.4f, hw = t * 1.6f;
             p.Push(x, y, 1f, deg);
-            p.Path($"M{-t / 2} 0V{h - len}H{-hw}L0 {-len}L{hw} {h - len}H{t / 2}V0Z", W);
+            p.Path($"M{F(-t / 2)} 0V{F(h - len)}H{F(-hw)}L0 {F(-len)}L{F(hw)} {F(h - len)}H{F(t / 2)}V0Z", W);
             p.Pop();
         }
 

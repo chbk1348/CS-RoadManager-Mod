@@ -13,7 +13,7 @@ namespace RoadManager.Signs
         public const uint White = 0xFFFFFF;
 
         public readonly int W, H;
-        /// <summary>0xRRGGBB, 위 줄부터.</summary>
+        /// <summary>0xRRGGBB, 위 줄부터 W × H 점(배열은 더 길 수 있음).</summary>
         public readonly uint[] Pixels;
         /// <summary>칸 번호 → 그 칸의 글이 놓인 자리(판 단위 x0 · y0 · x1 · y1). 고치는 곳을 짚어 줄 때 씀.</summary>
         public readonly Dictionary<int, float[]> Spots = new();
@@ -33,12 +33,23 @@ namespace RoadManager.Signs
             W = width;
             H = Math.Max(1, (int)Math.Round(width * h / w));
             px = width / w;
-            Pixels = new uint[W * H];
-            for (int i = 0; i < Pixels.Length; i++) Pixels[i] = ground;
+            Pixels = spare != null && spare.Length >= W * H ? spare : new uint[W * H];
+            spare = null;
+            for (int i = 0; i < W * H; i++) Pixels[i] = ground;
             cover = new float[W + 2];
             this.wide = wide;
             this.narrow = narrow;
         }
+
+        static uint[] spare;
+
+        /// <summary>그림을 다 옮긴 뒤 점 배열을 내놓아 다음 판이 다시 쓰게 함(판마다 1~4MB 라 새로 잡으면 메모리 청소가 잦아짐). 내놓은 뒤에는 Pixels 를 읽지 말 것.</summary>
+        public void Done()
+        {
+            if (spare == null || spare.Length < Pixels.Length) spare = Pixels;
+        }
+
+        public static void Forget() => spare = null;
 
         // ---------------- 자리 옮기기
 

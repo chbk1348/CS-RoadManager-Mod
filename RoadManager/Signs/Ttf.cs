@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace RoadManager.Signs
 {
@@ -9,17 +10,23 @@ namespace RoadManager.Signs
         public Pt(float x, float y) { X = x; Y = y; }
     }
 
-    /// <summary>글꼴 파일(TrueType 윤곽)에서 글자 모양과 폭을 읽음. 게임 엔진은 파일 글꼴을 못 불러와 직접 읽음. 길이 단위 = 글자 크기 1.</summary>
+    /// <summary>
+    /// 글꼴 파일(TrueType 윤곽)에서 글자 모양과 폭을 읽음. 게임 엔진은 파일 글꼴을 못 불러와 직접 읽음. 길이 단위 = 글자 크기 1.
+    /// 두 나라 글꼴이 12MB 라 통째로 올리면 큰 도시에서 메모리 청소가 돌아 1초 넘게 멈춤. 쓰는 쪽(16KB)만 그때그때 읽음.
+    /// </summary>
     internal sealed class Ttf
     {
-        readonly byte[] d;
+        const int Bits = 14;
+        readonly string file;
+        readonly byte[][] pages;
         readonly int loca, glyf, hmtx, metrics, cmap, cmapFormat, glyphs;
         readonly bool longLoca;
         readonly float unit;
 
-        public Ttf(byte[] data)
+        public Ttf(string path)
         {
-            d = data;
+            file = path;
+            pages = new byte[(int)(new FileInfo(path).Length >> Bits) + 1][];
             int head = 0, hhea = 0, maxp = 0, map = 0;
             for (int i = 0, n = U16(4); i < n; i++)
             {
@@ -50,7 +57,21 @@ namespace RoadManager.Signs
             if (cmap == 0) throw new FormatException("글자 번호 표가 없음");
         }
 
-        int U16(int i) => d[i] << 8 | d[i + 1];
+        /// <summary>파일의 i 번째 바이트.</summary>
+        byte B(int i) => (pages[i >> Bits] ?? Page(i >> Bits))[i & (1 << Bits) - 1];
+
+        byte[] Page(int n)
+        {
+            var p = new byte[1 << Bits];
+            using (var s = File.OpenRead(file))
+            {
+                s.Position = (long)n << Bits;
+                for (int at = 0, got; at < p.Length && (got = s.Read(p, at, p.Length - at)) > 0;) at += got;
+            }
+            return pages[n] = p;
+        }
+
+        int U16(int i) => B(i) << 8 | B(i + 1);
         int I16(int i) => (short)U16(i);
         uint U32(int i) => (uint)(U16(i) << 16 | U16(i + 2));
         int I32(int i) => (int)U32(i);
@@ -107,7 +128,7 @@ namespace RoadManager.Signs
                     p += 4;
                     float ox = 0f, oy = 0f, sx = 1f, xy = 0f, yx = 0f, sy = 1f;
                     if ((flag & 1) != 0) { ox = I16(p); oy = I16(p + 2); p += 4; }
-                    else { ox = (sbyte)d[p]; oy = (sbyte)d[p + 1]; p += 2; }
+                    else { ox = (sbyte)B(p); oy = (sbyte)B(p + 1); p += 2; }
                     if ((flag & 2) == 0) ox = oy = 0f; // 점 맞추기는 이 글꼴들이 쓰지 않음
                     if ((flag & 8) != 0) { sx = sy = I16(p) / 16384f; p += 2; }
                     else if ((flag & 0x40) != 0) { sx = I16(p) / 16384f; sy = I16(p + 2) / 16384f; p += 4; }
@@ -123,8 +144,8 @@ namespace RoadManager.Signs
             var on = new byte[count];
             for (int i = 0; i < count;)
             {
-                byte f = d[p++];
-                int rep = (f & 8) != 0 ? d[p++] : 0;
+                byte f = B(p++);
+                int rep = (f & 8) != 0 ? B(p++) : 0;
                 for (; rep >= 0; rep--) on[i++] = f;
             }
             var xs = new int[count];
@@ -134,7 +155,7 @@ namespace RoadManager.Signs
                 int v = 0, shortBit = pass == 0 ? 2 : 4, same = pass == 0 ? 16 : 32;
                 for (int i = 0; i < count; i++)
                 {
-                    if ((on[i] & shortBit) != 0) { int s = d[p++]; v += (on[i] & same) != 0 ? s : -s; }
+                    if ((on[i] & shortBit) != 0) { int s = B(p++); v += (on[i] & same) != 0 ? s : -s; }
                     else if ((on[i] & same) == 0) { v += I16(p); p += 2; }
                     if (pass == 0) xs[i] = v;
                     else ys[i] = v;

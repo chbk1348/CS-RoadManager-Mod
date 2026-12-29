@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using ColossalFramework;
+using ColossalFramework.Globalization;
 using ColossalFramework.Threading;
 using CSModernUX;
 using RoadManager.Signs;
@@ -17,21 +18,30 @@ namespace RoadManager.Fixtures
         /// <summary>한 구간의 길이 범위(m) · 길 모양에서 벗어나도 되는 거리: 옆 · 위.</summary>
         const float Shortest = 8f, Longest = 64f, Side = 0.25f, Up = 0.5f;
 
-        static NetInfo[] all;
+        internal sealed class Asset { public NetInfo Info; public string Title; }
+
+        static Asset[] all;
 
         /// <summary>놓을 수 있는 에셋(이름 차례).</summary>
-        internal static NetInfo[] All
+        internal static Asset[] All
         {
             get
             {
                 if (all != null) return all;
-                var list = new List<NetInfo>();
-                for (uint i = 0, n = (uint)PrefabCollection<NetInfo>.LoadedCount(); i < n; i++)
+                var list = new List<Asset>();
+                // 도로로 만든 울타리의 고가 · 다리 · 터널형은 본디 것 하나만
+                var variants = new HashSet<NetInfo>();
+                uint n = (uint)PrefabCollection<NetInfo>.LoadedCount();
+                for (uint i = 0; i < n; i++)
+                    if (PrefabCollection<NetInfo>.GetLoaded(i)?.m_netAI is RoadAI r)
+                        foreach (var v in new[] { r.m_elevatedInfo, r.m_bridgeInfo, r.m_slopeInfo, r.m_tunnelInfo })
+                            if (v != null) variants.Add(v);
+                for (uint i = 0; i < n; i++)
                 {
                     var p = PrefabCollection<NetInfo>.GetLoaded(i);
-                    if (p != null && Fits(p)) list.Add(p);
+                    if (p != null && !variants.Contains(p) && Fits(p)) list.Add(new Asset { Info = p, Title = Title(p) });
                 }
-                list.Sort((a, b) => string.Compare(Title(a), Title(b), StringComparison.CurrentCultureIgnoreCase));
+                list.Sort((a, b) => string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase));
                 CSModernLog.Info($"울타리 네트워크 에셋 {list.Count}개");
                 return all = list.ToArray();
             }
@@ -43,6 +53,8 @@ namespace RoadManager.Fixtures
         static bool Fits(NetInfo p)
         {
             if (p.m_netAI is DecorationWallAI) return true;
+            // 교각이 딸린 것은 놓으면 길가에 교각 건물이 생김
+            if (p.m_netAI is RoadBridgeAI b && (b.m_bridgePillarInfo != null || b.m_middlePillarInfo != null)) return false;
             if (p.m_netAI is not RoadBaseAI || p.m_netAI.IsUnderground() || p.m_segments == null || p.m_segments.Length == 0) return false;
             if (p.m_lanes != null)
                 foreach (var l in p.m_lanes)
@@ -50,10 +62,21 @@ namespace RoadManager.Fixtures
             return true;
         }
 
-        internal static string Title(NetInfo p)
+        /// <summary>땅을 고르거나 파내는 에셋을 다리 위에 놓으면 다리 밑의 땅이 솟음. 놓을 수 없으면 까닭.</summary>
+        internal static string Why(NetInfo p, Vector3[][] runs)
         {
-            string t = p.GetUncheckedLocalizedTitle();
-            if (string.IsNullOrEmpty(t)) t = p.name;
+            if (!p.m_flattenTerrain && !p.m_lowerTerrain && !p.m_clipTerrain && !p.m_netAI.RaiseTerrain()) return null;
+            var land = Singleton<TerrainManager>.instance;
+            foreach (var r in runs)
+                foreach (var v in r)
+                    if (v.y - land.SampleDetailHeight(v) > 4f) return "땅을 고르는 에셋이라 다리 위에는 놓을 수 없어요";
+            return null;
+        }
+
+        static string Title(NetInfo p)
+        {
+            // 번역이 없을 때 게임이 주는 이름은 대문자마다 띄어 놓은 것이라 원래 이름을 씀
+            string t = Locale.Exists("NET_TITLE", p.name) ? p.GetUncheckedLocalizedTitle() : p.name;
             // 창작마당 에셋은 '번호.이름_Data'
             int dot = t.IndexOf('.');
             if (dot > 0 && ulong.TryParse(t.Substring(0, dot), out _)) t = t.Substring(dot + 1);
@@ -72,16 +95,35 @@ namespace RoadManager.Fixtures
             bool back = f.Right == f.Flip;
             Run(() =>
             {
-                if (was != null) Release(f, was);
-                f.Segs = Create(f, asset, back);
-                if (f.Segs.Length == 0) ThreadHelper.dispatcher.Dispatch(() => Toast.Show("에셋을 놓지 못했어요. 도로 수가 게임 한도에 찼거나 에셋이 없어요", ToastKind.Error));
+                var old = f.Segs;
+                f.Segs = null; // 바꾸는 중에 화면이 '없어진 것'으로 보고 빼지 않게
+                Release(old);
+                var made = Create(f, asset, back);
+                // 바꾸다 실패하면 있던 것을 되살리고, 새로 놓다 실패한 것은 목록에서 뺌
+                bool failed = made.Length == 0;
+                if (failed && was != null) made = Create(f, was, back);
+                f.Segs = made;
+                if (!failed) return;
+                ThreadHelper.dispatcher.Dispatch(() =>
+                {
+                    if (was != null) f.Asset = was;
+                    else FixtureSave.All = Array.FindAll(FixtureSave.All, o => o != f);
+                    Toast.Show("에셋을 놓지 못했어요. 도로 수가 게임 한도에 찼거나 에셋이 없어요", ToastKind.Error);
+                });
             });
         }
 
-        internal static void Take(Fixture f)
+        internal static void Take(Fixture f) => Run(() =>
         {
-            string asset = f.Asset;
-            Run(() => Release(f, asset));
+            Release(f.Segs);
+            f.Segs = none;
+        });
+
+        /// <summary>도시를 연 직후: 에셋 구독이 빠져 게임이 구간을 지운 것에 표시해 둠(구간 없음). 다시 구독하면 Prune 이 되살림.</summary>
+        internal static void Mark()
+        {
+            foreach (var f in FixtureSave.All)
+                if (f.Kind == FixKind.Asset && PrefabCollection<NetInfo>.FindLoaded(f.Asset) == null) f.Segs = none;
         }
 
         static void Run(Action what) => Singleton<SimulationManager>.instance.AddAction(() =>
@@ -96,11 +138,13 @@ namespace RoadManager.Fixtures
             }
         });
 
-        static ushort[] Create(Fixture f, string asset, bool back)
+        static readonly Fixture.Piece[] none = new Fixture.Piece[0];
+
+        static Fixture.Piece[] Create(Fixture f, string asset, bool back)
         {
             var info = PrefabCollection<NetInfo>.FindLoaded(asset);
-            var made = new List<ushort>();
-            if (info == null) return made.ToArray();
+            if (info == null) return none;
+            var made = new List<Fixture.Piece>();
             var net = Singleton<NetManager>.instance;
             var sim = Singleton<SimulationManager>.instance;
             foreach (var r in f.Runs)
@@ -127,7 +171,7 @@ namespace RoadManager.Fixtures
                     if (ok && last != 0)
                     {
                         ok = net.CreateSegment(out ushort seg, ref sim.m_randomizer, info, last, node, Go(run, from), -Go(run, i), sim.m_currentBuildIndex, sim.m_currentBuildIndex, false);
-                        if (ok) made.Add(seg);
+                        if (ok) made.Add(new Fixture.Piece { Id = seg, Built = sim.m_currentBuildIndex });
                         else net.ReleaseNode(node);
                         sim.m_currentBuildIndex++;
                     }
@@ -135,8 +179,8 @@ namespace RoadManager.Fixtures
                     {
                         // 반쯤 놓인 채로 두지 않음
                         if (from == 0 && last != 0 && net.m_nodes.m_buffer[last].CountSegments() == 0) net.ReleaseNode(last);
-                        foreach (ushort s in made) net.ReleaseSegment(s, false);
-                        return new ushort[0];
+                        foreach (var s in made) net.ReleaseSegment(s.Id, false);
+                        return none;
                     }
                     last = node;
                     from = i;
@@ -145,37 +189,32 @@ namespace RoadManager.Fixtures
             return made.ToArray();
         }
 
-        static void Release(Fixture f, string asset)
+        static void Release(Fixture.Piece[] segs)
         {
             var net = Singleton<NetManager>.instance;
-            foreach (ushort s in f.Segs ?? new ushort[0])
-                if (Ours(f, s, asset)) net.ReleaseSegment(s, false);
-            f.Segs = new ushort[0];
+            foreach (var s in segs ?? none)
+                if (Ours(s)) net.ReleaseSegment(s.Id, false);
         }
 
-        /// <summary>그 번호가 아직 우리가 놓은 구간인지. 철거한 뒤 다른 도로가 같은 번호를 쓸 수 있어 에셋과 자리를 함께 봄.</summary>
-        static bool Ours(Fixture f, ushort id, string asset)
+        /// <summary>아직 우리가 놓은 그 구간인지.</summary>
+        static bool Ours(Fixture.Piece p)
         {
-            var net = Singleton<NetManager>.instance;
-            ref var s = ref net.m_segments.m_buffer[id];
-            if ((s.m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) != NetSegment.Flags.Created || s.Info == null || s.Info.name != asset) return false;
-            var a = net.m_nodes.m_buffer[s.m_startNode].m_position;
-            foreach (var r in f.Runs)
-                foreach (var p in r)
-                    if (SignTool.Flat(p, a) < 3f) return true;
-            return false;
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            return p.Id < b.Length && (b[p.Id].m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) == NetSegment.Flags.Created && b[p.Id].m_buildIndex == p.Built;
         }
 
-        /// <summary>철거 도구 등으로 구간이 다 없어진 것을 목록에서 뺌.</summary>
+        /// <summary>철거 도구 등으로 구간이 다 없어진 것을 목록에서 뺌. 에셋 구독이 빠져 게임이 지웠던 것은 남기고, 다시 구독했으면 도로 놓음.</summary>
         internal static void Prune()
         {
             var keep = new List<Fixture>();
             foreach (var f in FixtureSave.All)
             {
-                bool alive = f.Kind != FixKind.Asset || f.Segs == null;
+                var segs = f.Segs;
+                bool alive = f.Kind != FixKind.Asset || segs == null || segs.Length == 0 || PrefabCollection<NetInfo>.FindLoaded(f.Asset) == null;
+                if (f.Kind == FixKind.Asset && segs?.Length == 0 && PrefabCollection<NetInfo>.FindLoaded(f.Asset) != null) Put(f);
                 if (!alive)
-                    foreach (ushort s in f.Segs)
-                        if (alive = Ours(f, s, f.Asset)) break;
+                    foreach (var s in segs)
+                        if (alive = Ours(s)) break;
                 if (alive) keep.Add(f);
             }
             if (keep.Count != FixtureSave.All.Length) FixtureSave.All = keep.ToArray();

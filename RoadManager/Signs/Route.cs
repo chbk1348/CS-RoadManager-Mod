@@ -129,6 +129,8 @@ namespace RoadManager.Signs
             ushort node = toEnd ? segs[seg].m_endNode : segs[seg].m_startNode;
             for (int i = 0; i < nodes.Length; i++)
             {
+                // 재는 사이에 길이 없어지면 여기서 끊김
+                if (node == 0 || next[node] == 0) break;
                 ushort s = next[node];
                 bool on = segs[s].m_startNode == node;
                 path.Add(new Step { Seg = s, ToEnd = on });
@@ -145,6 +147,8 @@ namespace RoadManager.Signs
         const float Calm = 5f;
 
         static readonly List<Route> known = new();
+        /// <summary>다 쓴 것(배열이 하나에 200KB 라 버리지 않고 다시 씀).</summary>
+        static readonly Stack<Route> spare = new();
         static readonly List<Sign> jobs = new();
         static int roads = -1;
         static float changedAt = -1f;
@@ -202,9 +206,15 @@ namespace RoadManager.Signs
             {
                 ushort seg = On(to);
                 if (seg == 0) return null;
-                if (known.Count >= Keep) known.Remove(old);
+                if (known.Count >= Keep)
+                {
+                    known.Remove(old);
+                    spare.Push(old);
+                }
                 var net = Singleton<NetManager>.instance;
-                r = new Route(net.m_nodes.m_buffer, net.m_segments.m_buffer, Ways, seg, Along(seg, to)) { to = to };
+                if (spare.Count > 0) (r = spare.Pop()).Restart(seg, Along(seg, to));
+                else r = new Route(net.m_nodes.m_buffer, net.m_segments.m_buffer, Ways, seg, Along(seg, to));
+                r.to = to;
                 known.Add(r);
             }
             r.used = Time.frameCount;
@@ -235,12 +245,14 @@ namespace RoadManager.Signs
         /// <summary>놓은 안내판의 거리를 다시 잼(차례가 오면).</summary>
         internal static void Again(Sign s)
         {
-            if ((s.To.Length > 0 || s.Ahead || s.Distance > 0) && !jobs.Contains(s)) jobs.Add(s);
+            // 지금 거리가 0 이어도(길이 끊긴 동안 잼) 거리를 적는 종류면 다시 잼
+            if ((s.To.Length > 0 || s.Ahead || Faces.Exit(s.Kind) || s.Kind == Kind.KrGuide) && !jobs.Contains(s)) jobs.Add(s);
         }
 
         /// <summary>모두 다시 잼: 도구를 열 때 · 도로가 바뀌었을 때.</summary>
         internal static void AgainAll()
         {
+            foreach (var r in known) spare.Push(r);
             known.Clear();
             foreach (var s in SignSave.All) Again(s);
         }
@@ -248,9 +260,28 @@ namespace RoadManager.Signs
         internal static void Clear()
         {
             known.Clear();
+            spare.Clear();
             jobs.Clear();
+            scan = 0;
+            sum = last = 0;
             roads = -1;
             changedAt = -1f;
+        }
+
+        static int scan;
+        static uint sum, last;
+
+        /// <summary>수는 그대로인데 도로만 바뀐 것(업그레이드 · 방향 뒤집기)을 알아봄: 구간을 조금씩 훑어 한 바퀴의 합을 견줌.</summary>
+        static bool Swapped(NetSegment[] b)
+        {
+            for (int end = Mathf.Min(b.Length, scan + 1024); scan < end; scan++)
+                if ((b[scan].m_flags & NetSegment.Flags.Created) != 0) sum += (uint)(scan + 1) * (b[scan].m_infoIndex * 2u + ((b[scan].m_flags & NetSegment.Flags.Invert) != 0 ? 2u : 1u));
+            if (scan < b.Length) return false;
+            bool other = last != 0 && last != sum;
+            last = sum;
+            sum = 0;
+            scan = 0;
+            return other;
         }
 
         /// <summary>프레임마다: 도로가 바뀌었는지 보고, 재던 것을 조금 더 잼.</summary>
@@ -260,6 +291,7 @@ namespace RoadManager.Signs
             {
                 var net = Singleton<NetManager>.instance;
                 int now = net.m_segmentCount * 31 + net.m_nodeCount;
+                if (Swapped(net.m_segments.m_buffer)) changedAt = Time.realtimeSinceStartup;
                 if (now != roads)
                 {
                     if (roads != -1) changedAt = Time.realtimeSinceStartup;

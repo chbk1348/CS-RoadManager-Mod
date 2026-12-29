@@ -46,6 +46,9 @@ namespace RoadManager.Fixtures
             route = new Route(net.m_nodes.m_buffer, net.m_segments.m_buffer, id => Route.Ways(id) == 0 ? 0 : 3, seg, at);
         }
 
+        /// <summary>시작한 구간이 그대로 있음.</summary>
+        public bool Alive => Route.Ways(seg) != 0;
+
         public void Tick() => route.Step(3000);
 
         /// <summary>여기까지의 자리를 구함. 못 구하면 Why 에 까닭. median = 상행 · 하행 사이, 아니면 길 끝선에서 gap(m) 떨어진 곳.</summary>
@@ -56,12 +59,14 @@ namespace RoadManager.Fixtures
             Cuts = 0;
             Why = null;
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            if (!Alive) { Why = "시작한 길이 없어졌어요"; return; }
             if (median) end = Same(end, p);
             float to = Route.Along(end, b[end].GetClosestPosition(p)), far = route.Best(end, to, 3, out bool toEnd);
             if (far < 0f) { Why = "길을 찾는 중이에요"; return; }
             if (far == 0f) { Why = "길이 이어지지 않아요"; return; }
             if (far > Longest) { Why = "한 번에 20km까지 그을 수 있어요"; return; }
             var path = route.Path(end, to, toEnd);
+            if (path[path.Count - 1].Seg != seg) { Why = "길이 이어지지 않아요"; return; }
             path.Reverse();
             for (int i = 0; i < path.Count; i++) path[i] = new Step { Seg = path[i].Seg, ToEnd = !path[i].ToEnd };
             // 누른 쪽: 가는 쪽의 오른쪽인지

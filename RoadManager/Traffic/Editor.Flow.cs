@@ -26,7 +26,7 @@ namespace RoadManager.Signs
         /// <summary>셋을 색약으로도 가릴 수 있게 고른 색(적록 색약 ΔE 8.5). 노랑은 흰 바탕에서 옅어 늘 글자를 같이 씀.</summary>
         static Color FlowInk(Flow f) => f == Flow.Jam ? Pal.SemBad : f == Flow.Slow ? Pal.MapBrake100 : Pal.MapPinOkDot;
 
-        static string Far(float m) => m < 1000f ? SignTool.Round(m) + "m" : Km(m);
+        static string Far(float m) => m < 975f ? SignTool.Round(m) + "m" : Km(m);
 
         // ---------------- 지도
 

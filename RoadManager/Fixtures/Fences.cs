@@ -14,6 +14,14 @@ namespace RoadManager.Fixtures
         public Vector3 Mid;
         public Mesh Near, Far, NearGlass, FarGlass;
 
+        /// <summary>멀어지면 자세한 모양만 버림.</summary>
+        public void Coarse()
+        {
+            foreach (var m in new[] { Near, NearGlass })
+                if (m != null) UnityEngine.Object.Destroy(m);
+            Near = NearGlass = null;
+        }
+
         public void Free()
         {
             foreach (var m in new[] { Near, Far, NearGlass, FarGlass })
@@ -25,8 +33,8 @@ namespace RoadManager.Fixtures
     /// <summary>놓은 시설물을 프레임마다 그림. 새 모양은 한 프레임에 몇 덩어리만 만듦. 메인 스레드 전용.</summary>
     internal static class Fences
     {
-        /// <summary>자세히 그리는 거리 · 그리는 거리 · 만든 모양을 버리는 거리(m) · 한 덩어리의 칸 수 · 프레임마다 만드는 수.</summary>
-        const float NearAt = 160f, FarAt = 1200f, DropAt = 1800f;
+        /// <summary>자세히 그리는 거리 · 자세한 모양을 버리는 거리 · 그리는 거리 · 만든 모양을 버리는 거리(m) · 한 덩어리의 칸 수 · 프레임마다 만드는 수.</summary>
+        const float NearAt = 160f, CoarseAt = 320f, FarAt = 1200f, DropAt = 1800f;
         internal const int Spans = 16;
         const int PerFrame = 4;
 
@@ -94,9 +102,10 @@ namespace RoadManager.Fixtures
         {
             if (d > FarAt)
             {
-                if (d > DropAt && c.Far != null) c.Free();
+                if (d > DropAt && (c.Near != null || c.Far != null)) c.Free();
                 return;
             }
+            if (d > CoarseAt && c.Near != null) c.Coarse();
             // 가까운 모양이 아직 없으면 먼 모양으로 보이고 있다가 바꿈
             bool near = d < NearAt;
             if (near && c.Near == null && left > 0) { left--; Make(f, c, false); }
@@ -131,6 +140,7 @@ namespace RoadManager.Fixtures
             m.SetTriangles(s.T, 0);
             m.RecalculateTangents();
             m.RecalculateBounds();
+            m.UploadMeshData(true); // 그리기만 하므로 메모리 쪽 사본은 버림
             return m;
         }
 

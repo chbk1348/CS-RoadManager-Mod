@@ -28,7 +28,7 @@ namespace RoadManager.Signs
     {
         static readonly int[] krAhead = { 6, 7, 2, 3, 4, 5, 0, 1 }, krOut = { 0 },
             jpGore = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 1, 2 }, jpAhead = { 13, 14, 10, 11, 12, 3, 4, 5, 6, 7, 8, 9, 1, 2 }, jpAheadRight = { 13, 14, 10, 11, 12, 3, 4, 5, 8, 9, 6, 7, 1, 2 }, jpMiles = { 0, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
-            krEntry = { -1, 2, 3, 11, 12, 6, 7, -1 }, krFork = { 8, 9, 10, 11, 12, -1, -1, 4, 5, 6, 7 }, jpEnter = { 3, 4, 5, 0, 1, 2, -1 }, jpFork = { 6, 7, 8, 9, 10, -1, -1, 11, 12, 13, 14, 15, -1, -1, -1 };
+            krEntry = { -1, 2, 3, 11, 12, 6, 7, -1 }, krFork = { 8, 9, 10, 11, 12, -1, -1, 4, 5, 6, 7, -1 }, jpEnter = { 3, 4, 5, 0, 1, 2, -1 }, jpFork = { 6, 7, 8, 9, 10, -1, -1, 11, 12, 13, 14, 15, -1, -1, -1 };
 
         static Walk walk;
 
@@ -188,8 +188,64 @@ namespace RoadManager.Signs
         /// <summary>나가는 곳: 두 길이 판 하나 설 만큼 벌어진 첫 자리의 가운데.</summary>
         static void Gore(Site site, Walk w, ushort node, ushort through, ushort exit)
         {
-            const float Need = 3f;
-            List<Vector4> main = Trace(w, node, through, 260f), side = Trace(w, node, exit, 160f);
+            site.Why = Nose(w, node, through, exit, 3f, out var at, out float yaw, out _);
+            if (site.Why != null) return;
+            foreach (var o in SignSave.All)
+                if (SignTool.Flat(o.At, at) < 3f && Mathf.Abs(o.At.y - at.y) < 6f) { site.Why = "표지판과 겹쳐요"; return; }
+            site.Sign = Sign.New(Kind.KrOut);
+            site.Sign.At = at;
+            site.Sign.Yaw = yaw;
+        }
+
+        /// <summary>양쪽에 판을 단 기둥을 이 길이 갈라지는 끝에 맞춤. 놓을 수 없으면 까닭.</summary>
+        internal static string Nose(Sign s, ushort seg, Vector3 hit)
+        {
+            var w = Roads();
+            ushort into = Fork(w, seg, hit, out ushort node);
+            if (into == 0) return "고속도로가 갈라지는 곳을 누르세요";
+            ushort through = w.Next(node, into), exit = w.Next(node, into, through);
+            string why = Nose(w, node, through, exit, 1.8f, out var at, out float yaw, out float road);
+            if (why != null) return why;
+            s.At = at;
+            s.Yaw = yaw;
+            s.Left = !w.Right(node, through, exit);
+            s.FootL = Mathf.Max(0f, road - at.y);
+            return null;
+        }
+
+        /// <summary>갈라지는 끝에 선 것이 가리키는 갈림목 바로 앞의 길 가장자리(문형이나 한쪽 기둥으로 바꿀 때).</summary>
+        internal static bool Before(Sign s, ref ushort seg, out Vector3 at)
+        {
+            at = s.At;
+            var w = Roads();
+            // 지금 옆의 길은 이미 갈라진 뒤라 갈림목까지 거슬러 감
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            for (int i = 0; i < 8 && seg != 0; i++)
+            {
+                ushort node = (Route.Ways(seg) & 1) != 0 ? b[seg].m_startNode : b[seg].m_endNode, into = w.Fork(node, 0);
+                if (into != 0)
+                {
+                    var spot = w.Near(node, into, 15f);
+                    var mid = Point(spot, out var go);
+                    seg = spot.Seg;
+                    at = mid + new Vector3(go.z, 0f, -go.x) * (s.Left ? -b[seg].Info.m_halfWidth : b[seg].Info.m_halfWidth);
+                    return true;
+                }
+                seg = w.Before(node, seg);
+            }
+            return false;
+        }
+
+        // 대어 보는 동안 매 프레임 불려 목록을 다시 씀
+        static readonly List<Vector4> main = new(), side = new();
+
+        /// <summary>두 길의 가장자리가 need 만큼 벌어진 첫 자리의 가운데. road = 두 길 가운데 높은 쪽의 높이.</summary>
+        static string Nose(Walk w, ushort node, ushort through, ushort exit, float need, out Vector3 at, out float yaw, out float road)
+        {
+            at = Vector3.zero;
+            yaw = road = 0f;
+            Trace(w, node, through, 260f, main);
+            Trace(w, node, exit, 160f, side);
             for (int i = 1; i < side.Count; i++)
             {
                 Vector3 p = side[i];
@@ -201,28 +257,25 @@ namespace RoadManager.Signs
                     if (d < min) { min = d; near = k; }
                 }
                 Vector3 q = main[near];
-                if (min - side[i].w - main[near].w < Need) continue;
-                var at = Vector3.Lerp(p, q, (side[i].w + min - main[near].w) * 0.5f / min);
+                if (min - side[i].w - main[near].w < need) continue;
+                at = Vector3.Lerp(p, q, (side[i].w + min - main[near].w) * 0.5f / min);
                 float ground = Singleton<TerrainManager>.instance.SampleDetailHeight(at);
-                if (Mathf.Abs(p.y - q.y) > 3f || p.y - ground > 4f || ground - p.y > 3f) { site.Why = "다리 위거나 높이가 달라요"; return; }
-                foreach (var o in SignSave.All)
-                    if (SignTool.Flat(o.At, at) < 3f && Mathf.Abs(o.At.y - ground) < 6f) { site.Why = "표지판과 겹쳐요"; return; }
+                if (Mathf.Abs(p.y - q.y) > 3f || p.y - ground > 4f || ground - p.y > 3f) return "다리 위거나 높이가 달라요";
                 var go = (Vector3)main[Mathf.Min(near + 1, main.Count - 1)] - (Vector3)main[Mathf.Max(near - 1, 0)];
                 at.y = ground;
-                site.Sign = Sign.New(Kind.KrOut);
-                site.Sign.At = at;
-                site.Sign.Yaw = Mathf.Atan2(go.x, go.z) * Mathf.Rad2Deg;
-                return;
+                yaw = Mathf.Atan2(go.x, go.z) * Mathf.Rad2Deg;
+                road = Mathf.Max(p.y, q.y);
+                return null;
             }
-            site.Why = "두 길이 벌어지는 곳이 없어요";
+            return "두 길이 벌어지는 곳이 없어요";
         }
 
         /// <summary>교차로에서 seg 로 나가 5m 마다의 자리(w = 그 도로의 반 폭).</summary>
-        static List<Vector4> Trace(Walk w, ushort node, ushort seg, float far)
+        static void Trace(Walk w, ushort node, ushort seg, float far, List<Vector4> all)
         {
             const float Step = 5f;
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
-            var all = new List<Vector4>();
+            all.Clear();
             float at = 0f;
             for (int i = 0; i < 32 && seg != 0; i++)
             {
@@ -231,7 +284,7 @@ namespace RoadManager.Signs
                 float len = Mathf.Max(1f, b[seg].m_averageLength);
                 for (; at < len; at += Step, far -= Step)
                 {
-                    if (far < 0f) return all;
+                    if (far < 0f) return;
                     var p = c.Position(toEnd ? at / len : 1f - at / len);
                     all.Add(new Vector4(p.x, p.y, p.z, b[seg].Info.m_halfWidth));
                 }
@@ -239,7 +292,6 @@ namespace RoadManager.Signs
                 node = w.Other(seg, node);
                 seg = w.Next(node, seg);
             }
-            return all;
         }
 
         // ---------------- 글
@@ -276,12 +328,14 @@ namespace RoadManager.Signs
                 case Kind.KrAhead: return krAhead;
                 case Kind.KrOut: return krOut;
                 case Kind.KrEntry: return krEntry;
-                case Kind.KrGantry: return krFork;
+                case Kind.KrGantry:
+                case Kind.KrExitPole: return krFork;
                 case Kind.JpEnter: return jpEnter;
                 case Kind.JpMiles: return jpMiles;
                 // 오른쪽으로만 갈라지면 하나뿐인 지명을 오른쪽에
                 case Kind.JpAhead: return site.Right && form.Text[8].Length == 0 ? jpAheadRight : jpAhead;
-                case Kind.JpGantry: return gate ? jpFork : jpGore;
+                case Kind.JpGantry:
+                case Kind.JpExitPole: return gate ? jpFork : jpGore;
             }
             var map = new int[Faces.Defs(site.Sign.Kind).Length];
             for (int i = 0; i < map.Length; i++) map[i] = -1;

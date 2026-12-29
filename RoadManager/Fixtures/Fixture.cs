@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using CSModernUX;
 using ICities;
@@ -24,8 +25,11 @@ namespace RoadManager.Fixtures
         /// <summary>울타리 에셋(네트워크 이름) · 길 가운데에 섬 · 앞뒤 뒤집기.</summary>
         public string Asset = "";
         public bool Centre, Flip;
-        /// <summary>울타리 에셋으로 놓은 네트워크 구간들(null = 놓는 중). 시뮬레이션 스레드가 배열째 바꿈.</summary>
-        public volatile ushort[] Segs;
+        /// <summary>울타리 에셋으로 놓은 구간의 번호와 놓은 차례. 철거한 뒤 다른 것이 같은 번호를 쓸 수 있어 둘 다 맞아야 우리 것.</summary>
+        public struct Piece { public ushort Id; public uint Built; }
+
+        /// <summary>놓은 구간들(null = 놓는 중). 시뮬레이션 스레드가 배열째 바꿈.</summary>
+        public volatile Piece[] Segs;
         /// <summary>끊기지 않은 토막마다 바닥 점들.</summary>
         public Vector3[][] Runs = new Vector3[0][];
 
@@ -54,9 +58,9 @@ namespace RoadManager.Fixtures
             w.Write(Asset);
             w.Write(Centre);
             w.Write(Flip);
-            var segs = Segs ?? new ushort[0];
+            var segs = Segs ?? new Piece[0];
             w.Write(segs.Length);
-            foreach (ushort s in segs) w.Write(s);
+            foreach (var s in segs) { w.Write(s.Id); w.Write(s.Built); }
             w.Write(Runs.Length);
             foreach (var r in Runs)
             {
@@ -68,8 +72,9 @@ namespace RoadManager.Fixtures
         public static Fixture Read(BinaryReader r)
         {
             var f = new Fixture { Kind = (FixKind)r.ReadByte(), Japan = r.ReadBoolean(), Glare = r.ReadBoolean(), Metal = r.ReadBoolean(), Height = r.ReadByte(), Right = r.ReadBoolean(), Asset = r.ReadString(), Centre = r.ReadBoolean(), Flip = r.ReadBoolean() };
-            f.Segs = new ushort[Count(r, 2)];
-            for (int i = 0; i < f.Segs.Length; i++) f.Segs[i] = r.ReadUInt16();
+            var segs = new Piece[Count(r, 6)];
+            for (int i = 0; i < segs.Length; i++) segs[i] = new Piece { Id = r.ReadUInt16(), Built = r.ReadUInt32() };
+            f.Segs = segs;
             if (f.Kind > FixKind.Asset || f.Height is not (2 or 3 or 5)) throw new InvalidDataException("모르는 시설물");
             f.Runs = new Vector3[Count(r, 4)][];
             for (int i = 0; i < f.Runs.Length; i++)
@@ -98,18 +103,23 @@ namespace RoadManager.Fixtures
     {
         const string Key = "RoadManager.Fixtures";
         const uint Magic = 0x524D4631; // "RMF1"
-        const int Format = 1;
+        const int Format = 2;
 
         /// <summary>배열째 바꿔 끼움(저장은 시뮬레이션 스레드, 그리기는 메인 스레드).</summary>
         internal static volatile Fixture[] All = new Fixture[0];
 
         static byte[] whole;
+        static readonly List<byte[]> unread = new();
         static bool blocked;
+        /// <summary>하나 읽기에 실패한 마지막 까닭(기록은 부르는 쪽에서: 게임 밖 검사에서는 기록할 수 없음).</summary>
+        static Exception trouble;
 
         internal static void Clear()
         {
             All = new Fixture[0];
             whole = null;
+            unread.Clear();
+            trouble = null;
             blocked = false;
         }
 
@@ -130,11 +140,13 @@ namespace RoadManager.Fixtures
             if (data == null || data.Length == 0) return;
             try
             {
-                All = Unpack(data);
-                CSModernLog.Info($"시설물 {All.Length}개 읽음");
+                All = Unpack(data, unread);
+                if (unread.Count > 0) CSModernLog.Exception(trouble, "시설물 하나 읽기 · 원본을 두고 건너뜀");
+                CSModernLog.Info($"시설물 {All.Length}개 읽음" + (unread.Count > 0 ? $" · 못 읽은 {unread.Count}개는 원본을 둠" : ""));
             }
             catch (Exception e)
             {
+                unread.Clear();
                 whole = data;
                 CSModernLog.Exception(e, "시설물 저장 읽기 · 원본을 통째로 둠");
             }
@@ -147,11 +159,11 @@ namespace RoadManager.Fixtures
             {
                 if (whole != null)
                 {
-                    serializableDataManager.SaveData(Key + ".Unread", whole);
+                    Signs.SignSave.Aside(serializableDataManager, Key, whole);
                     whole = null;
                 }
                 var all = All;
-                if (all.Length > 0) serializableDataManager.SaveData(Key, Pack(all));
+                if (all.Length + unread.Count > 0) serializableDataManager.SaveData(Key, Pack(all, unread));
                 else serializableDataManager.EraseData(Key);
             }
             catch (Exception e)
@@ -160,19 +172,31 @@ namespace RoadManager.Fixtures
             }
         }
 
-        internal static byte[] Pack(Fixture[] all)
+        internal static byte[] Pack(Fixture[] all, List<byte[]> raw)
         {
             using var ms = new MemoryStream();
             var w = new BinaryWriter(ms);
             w.Write(Magic);
             w.Write(Format);
-            w.Write(all.Length);
-            foreach (var f in all) f.Write(w);
+            w.Write(all.Length + raw.Count);
+            foreach (var f in all)
+            {
+                using var one = new MemoryStream();
+                f.Write(new BinaryWriter(one));
+                w.Write((int)one.Length);
+                w.Write(one.GetBuffer(), 0, (int)one.Length);
+            }
+            foreach (var b in raw)
+            {
+                w.Write(b.Length);
+                w.Write(b);
+            }
             w.Flush();
             return ms.ToArray();
         }
 
-        internal static Fixture[] Unpack(byte[] data)
+        /// <summary>하나를 못 읽어도 나머지는 살리고, 못 읽은 것은 raw 에 원본으로.</summary>
+        internal static Fixture[] Unpack(byte[] data, List<byte[]> raw)
         {
             using var ms = new MemoryStream(data);
             var r = new BinaryReader(ms);
@@ -180,9 +204,23 @@ namespace RoadManager.Fixtures
             int format = r.ReadInt32(), n = r.ReadInt32();
             if (format != Format) throw new InvalidDataException("모르는 저장 판 " + format);
             if (n < 0 || n > data.Length) throw new InvalidDataException("개수가 이상함");
-            var all = new Fixture[n];
-            for (int i = 0; i < n; i++) all[i] = Fixture.Read(r);
-            return all;
+            var all = new List<Fixture>();
+            for (int i = 0; i < n; i++)
+            {
+                int len = r.ReadInt32();
+                if (len < 0 || len > ms.Length - ms.Position) throw new InvalidDataException("잘린 저장");
+                var block = r.ReadBytes(len);
+                try
+                {
+                    all.Add(Fixture.Read(new BinaryReader(new MemoryStream(block))));
+                }
+                catch (Exception e)
+                {
+                    raw.Add(block);
+                    trouble = e;
+                }
+            }
+            return all.ToArray();
         }
     }
 }
