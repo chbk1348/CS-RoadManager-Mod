@@ -29,6 +29,7 @@ namespace RoadManager
         static readonly CSModernRelease[] Changelog =
         {
             new(Version, "2026-12-29",
+                "[신규] 도로 옆 검은 테두리 지우기: 땅이 뚝 떨어지는 곳에서 도로 가장자리가 시커멓게 물들던 것을 지워요. 도로 테두리 지우기 모드를 이 모드에 합친 것이라 그 모드는 꺼도 돼요. 설정에서 끌 수 있어요",
                 "[신규] 노선: 시작과 끝을 누르면 도로를 따라 이어지고, 번호와 이름을 적으면 지나는 도로의 이름이 함께 바뀌어요. 노선을 지우면 원래 이름으로 돌아와요",
                 "[신규] 도로 시설물: 가드레일 · 중앙분리대 · 방음벽을 시작과 끝만 눌러 길을 따라 한 번에 세워요. 교차로와 갈림길에서는 저절로 끊겨요",
                 "[신규] 울타리 에셋: 창작마당의 가드레일 · 방음벽 · 중앙분리대 · 울타리 네트워크를 모두 불러와 길을 따라 놓아요. 놓은 것은 게임에 그대로 저장돼요",
@@ -130,6 +131,9 @@ namespace RoadManager
         /// <summary>시민이 치퍼에 막힌 분기점 · 나들목과 휴게소 이야기를 올림.</summary>
         public bool Chirps = true;
 
+        /// <summary>도로 옆 검은 테두리를 지움.</summary>
+        public bool CleanEdges = true;
+
         public static void Load() => Current = Load<Setting>(FilePath);
 
         public static void Save() => Save(FilePath, Current);
@@ -148,6 +152,12 @@ namespace RoadManager
                 Setting.Current.Korean = i == 1;
                 Setting.Save();
                 Signals.Restyle();
+            });
+            page.Section("도로").Toggle("도로 옆 검은 테두리 지우기", "땅이 뚝 떨어지는 곳에서 도로 가장자리가 시커멓게 물드는 것을 지워요. 땅의 높이는 바뀌지 않아요. 바꾸면 화면 가까운 곳부터 몇 초에 걸쳐 보여요.", () => Setting.Current.CleanEdges, on =>
+            {
+                Setting.Current.CleanEdges = on;
+                Setting.Save();
+                Roads.Edges.All();
             });
             var talk = page.Section("분기점 · 나들목 · 휴게소");
             talk.Toggle("차 정보에 가는 곳 보이기", "차를 누르면 정보 창 아래에 어느 나들목으로 나가는지, 어느 분기점에서 갈아타는지, 어느 휴게소에서 쉬는지 알려요.", () => Setting.Current.CarNotes, on =>
@@ -180,6 +190,7 @@ namespace RoadManager
             host = new GameObject("RoadManager");
             host.AddComponent<Host>();
             Roads.Places.Again();
+            Roads.Edges.Start();
         }
 
         public override void OnLevelUnloading()
@@ -187,6 +198,7 @@ namespace RoadManager
             if (host != null) UnityEngine.Object.Destroy(host);
             host = null;
             Signs.Editor.Reset();
+            Roads.Edges.Clear();
             Roads.Lines.Clear();
             Roads.Places.Clear();
             Roads.Trip.Clear();
@@ -224,6 +236,7 @@ namespace RoadManager
         {
             updating.Begin();
             Signs.Editor.Update();
+            Roads.Edges.Step();
             updating.End();
             if (done) return;
             done = true;

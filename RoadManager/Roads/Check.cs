@@ -25,7 +25,7 @@ namespace RoadManager.Roads
             return Signs.SignModel.Blend(0xFFFFFF, 0xFFFFFF, 77) == 0xFFFFFF && Signs.SignModel.Blend(0, 0x804020, 128) == 0x402010 ? null : "색 섞기";
         }
 
-        internal static string Run() => Pictures() ?? Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
+        internal static string Run() => Pictures() ?? Edges.SelfCheck() ?? Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
 
         static string Labels()
         {
