@@ -149,7 +149,7 @@ namespace RoadManager.Signs
 
         public static Texture2D Picture(Painter a, bool keep)
         {
-            var t = new Texture2D(a.W, a.H, TextureFormat.RGB24, !keep) { name = "안내판 앞면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
+            var t = new Texture2D(a.W, keep ? a.H : Pot(a.H), TextureFormat.RGB24, !keep) { name = "안내판 앞면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
             Fill(t, a, keep);
             return t;
         }
@@ -189,29 +189,63 @@ namespace RoadManager.Signs
             a.Done();
             t.Apply(!keep, false);
             if (keep) return;
-            t.Compress(true);
+            t.Compress(false);
             t.Apply(false, true);
         }
 
-        /// <summary>점 배열(위 줄부터)을 그림(아래 줄부터)에 열여섯 줄씩 옮김. 한꺼번에 옮기면 점마다 4바이트짜리 큰 배열이 한 벌 더 듦.</summary>
+        /// <summary>가까운 2의 거듭제곱(줄여도 0.83배까지). 압축한 그림은 반씩 줄인 그림들도 4점 단위라야 올라가서, 다른 크기면 멀리서 쓰는 그림이 빠지고 오류가 쌓임.</summary>
+        internal static int Pot(int n)
+        {
+            int up = 4;
+            while (up < n) up *= 2;
+            return n <= up * 0.6f ? up / 2 : up;
+        }
+
+        /// <summary>점 배열(위 줄부터)을 그림(아래 줄부터) 크기에 맞춰 열여섯 줄씩 옮김. 한꺼번에 옮기면 점마다 4바이트짜리 큰 배열이 한 벌 더 듦.</summary>
         internal static void Bands(Texture2D t, uint[] px, int w, int h)
         {
+            int wide = t.width, tall = t.height;
             Color32[] c = null;
-            for (int from = 0; from < h; from += 16)
+            var left = new int[wide];
+            var mix = new int[wide];
+            for (int x = 0; x < wide; x++) left[x] = Between(x, wide, w, out mix[x]);
+            for (int from = 0; from < tall; from += 16)
             {
-                int n = Mathf.Min(16, h - from);
-                if (c == null || c.Length != w * n) c = new Color32[w * n];
+                int n = Mathf.Min(16, tall - from);
+                if (c == null || c.Length != wide * n) c = new Color32[wide * n];
                 for (int y = 0; y < n; y++)
-                    for (int x = 0, to = y * w, at = (h - 1 - from - y) * w; x < w; x++)
+                {
+                    int top = Between(tall - 1 - from - y, tall, h, out int down) * w, next = down == 0 ? top : top + w;
+                    for (int x = 0, to = y * wide; x < wide; x++)
                     {
-                        uint v = px[at + x];
+                        int a = left[x], k = mix[x];
+                        uint v = px[top + a];
+                        if (k > 0) v = Blend(v, px[top + a + 1], k);
+                        if (down > 0) v = Blend(v, k > 0 ? Blend(px[next + a], px[next + a + 1], k) : px[next + a], down);
                         c[to + x].r = (byte)(v >> 16);
                         c[to + x].g = (byte)(v >> 8);
                         c[to + x].b = (byte)v;
                         c[to + x].a = 255;
                     }
-                t.SetPixels32(0, from, w, n, c);
+                }
+                t.SetPixels32(0, from, wide, n, c);
             }
+        }
+
+        /// <summary>to 점으로 늘리거나 줄인 그림의 i 번째 점이 원래 count 점의 어디인지: 앞 점 번호와 다음 점을 섞는 몫(0~255).</summary>
+        internal static int Between(int i, int to, int count, out int next)
+        {
+            float at = Mathf.Clamp((i + 0.5f) * count / to - 0.5f, 0f, count - 1f);
+            int a = (int)at;
+            next = a >= count - 1 ? 0 : (int)((at - a) * 256f);
+            return a;
+        }
+
+        /// <summary>두 색(0xRRGGBB)을 섞음. k = b 의 몫(0~256).</summary>
+        internal static uint Blend(uint a, uint b, int k)
+        {
+            uint n = (uint)k, m = 256 - n;
+            return ((a & 0xFF00FF) * m + (b & 0xFF00FF) * n >> 8 & 0xFF00FF) | ((a & 0x00FF00) * m + (b & 0x00FF00) * n >> 8 & 0x00FF00);
         }
 
         // ---------------- 판 놓기
@@ -781,22 +815,28 @@ namespace RoadManager.Signs
             Load();
             var m = new SignModel { Panels = Arrange(s), shape = Shaped(s) };
             m.Far = Frame(s, m.Panels, true, scratch ??= new Shape()).Mesh();
-            bool korean = Faces.Korean(s.Kind);
-            for (int i = 0; i < m.Panels.Length; i++)
-            {
-                ref var p = ref m.Panels[i];
-                var shape = new Shape();
-                Sheet(p, true, shape.V, shape.N, shape.U, shape.T);
-                p.Mesh = shape.Mesh();
-                // 1m 에 점 200개쯤(가까이서 읽히는 만큼) · 4의 배수라야 압축됨
-                int w = p.Plate.Glow || p.Plate.Deep > 0f ? 64 : Mathf.Clamp(Mathf.RoundToInt(p.Width * 200f / 64f) * 64, 256, 2048);
-                var a = Squared(p.Plate, korean, w);
-                p.Spots = a.Spots;
-                p.Face = Picture(a, false);
-                p.Look = Look(frame, p.Face);
-                if (p.Plate.Glow) p.Look.SetTexture("_ACIMap", litAci);
-            }
             return m;
+        }
+
+        int made;
+
+        /// <summary>판의 앞면까지 다 만듦(그 전에는 그리지 않음).</summary>
+        public bool Ready => made >= Panels.Length;
+
+        /// <summary>판 하나의 앞면을 만듦. 한꺼번에 만들면 문형 하나에 50ms 넘게 멈춰 프레임마다 하나씩 부름.</summary>
+        public void Step(Sign s)
+        {
+            ref var p = ref Panels[made++];
+            var shape = new Shape();
+            Sheet(p, true, shape.V, shape.N, shape.U, shape.T);
+            p.Mesh = shape.Mesh();
+            // 1m 에 점 200개쯤(가까이서 읽히는 만큼)
+            int w = p.Plate.Glow || p.Plate.Deep > 0f ? 64 : Mathf.Clamp(Pot(Mathf.RoundToInt(p.Width * 200f)), 256, 2048);
+            var a = Paint(p.Plate, Faces.Korean(s.Kind), w);
+            p.Spots = a.Spots;
+            p.Face = Picture(a, false);
+            p.Look = Look(frame, p.Face);
+            if (p.Plate.Glow) p.Look.SetTexture("_ACIMap", litAci);
         }
 
         /// <summary>가까이 갔을 때 자세한 뼈대를 만듦.</summary>
@@ -807,14 +847,6 @@ namespace RoadManager.Signs
         {
             UnityEngine.Object.Destroy(Near);
             Near = null;
-        }
-
-        /// <summary>높이도 4의 배수가 되게 폭을 맞춘 그림.</summary>
-        static Painter Squared(Plate p, bool korean, int width)
-        {
-            for (int w = width; w > width - 200; w -= 4)
-                if (Mathf.RoundToInt(w * p.H / p.W) % 4 == 0) return Paint(p, korean, w);
-            return Paint(p, korean, width);
         }
 
         public void Draw(Vector3 at, Quaternion turn, bool near, int layer, MaterialPropertyBlock block, MaterialPropertyBlock lit)

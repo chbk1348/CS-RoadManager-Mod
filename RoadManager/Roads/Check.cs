@@ -9,7 +9,23 @@ namespace RoadManager.Roads
     /// <summary>노선 자가 검사(문제 없으면 null). 게임 밖에서도 돌아감.</summary>
     internal static class Check
     {
-        internal static string Run() => Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
+        /// <summary>안내판 그림 크기 맞추기: 크기 고르기 · 같은 크기면 그대로 · 끝 점까지 씀 · 색 섞기.</summary>
+        static string Pictures()
+        {
+            foreach (var q in new[] { new[] { 64, 64 }, new[] { 65, 64 }, new[] { 380, 512 }, new[] { 298, 256 }, new[] { 1024, 1024 }, new[] { 3, 4 } })
+                if (Signs.SignModel.Pot(q[0]) != q[1]) return "그림 크기 " + q[0] + " → " + Signs.SignModel.Pot(q[0]);
+            for (int i = 0; i < 64; i++)
+                if (Signs.SignModel.Between(i, 64, 64, out int same) != i || same != 0) return "같은 크기인데 점이 옮겨짐 " + i;
+            foreach (int to in new[] { 256, 512 })
+                for (int i = 0; i < to; i++)
+                {
+                    int a = Signs.SignModel.Between(i, to, 298, out int next);
+                    if (a < 0 || a > 297 || next < 0 || next > 255 || a == 297 && next != 0) return "그림 밖의 점 " + i;
+                }
+            return Signs.SignModel.Blend(0xFFFFFF, 0xFFFFFF, 77) == 0xFFFFFF && Signs.SignModel.Blend(0, 0x804020, 128) == 0x402010 ? null : "색 섞기";
+        }
+
+        internal static string Run() => Pictures() ?? Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
 
         static string Labels()
         {
@@ -261,6 +277,26 @@ namespace RoadManager.Roads
             Place Of(ushort n) => n == 2 ? ic : n == 4 ? pa : n == 6 ? jct : n == 33 ? far : null;
             var ahead = Towns.Ahead(walk, Of, 1, 2, 3);
             if (ahead.Count != 2 || ahead[0].Place != ic || ahead[1].Place != jct || ahead[1].Node != 6) return "앞쪽 분기점 · 나들목 " + ahead.Count;
+            // 차가 가는 곳: 본선에서 나루 분기점으로 갈아탐 · 연결로 위 · 다 갈아탄 뒤, 가람 나들목으로 나감 · 일반도로에 나온 뒤
+            string Go(ushort[] way, int here)
+            {
+                Trip.Say(Trip.Look(walk, way, way.Length, here, 100f, n => Of(n)), out string one, out string two);
+                return one + "/" + two;
+            }
+            ushort[] Road(params int[] ids)
+            {
+                var r = new ushort[ids.Length];
+                for (int i = 0; i < r.Length; i++) r[i] = (ushort)ids[i];
+                return r;
+            }
+            ushort[] over = Road(1, 3, 5, 7, 9, 25, 26, 24), leave = Road(1, 17, 18);
+            foreach (var t in new[]
+            {
+                new[] { Go(over, 0), "나루 분기점에서 갈아탈 예정 · 2.1km 앞/다음은 가람 나들목 · 100m 앞" }, new[] { Go(over, 4), "나루 분기점에서 갈아타는 중 · 100m 앞/" },
+                new[] { Go(over, 5), "나루 분기점에서 갈아타는 중/" }, new[] { Go(over, 7), "/" },
+                new[] { Go(leave, 0), "가람 나들목으로 나가는 중 · 100m 앞/" }, new[] { Go(leave, 1), "가람 나들목으로 나가는 중/" }, new[] { Go(leave, 2), "/" },
+            })
+                if (t[0] != t[1]) return "차가 가는 곳 " + t[0] + " ≠ " + t[1];
             var got = default(Numbers.Found);
             Numbers.Name(ref got, walk, Of, 1, 2);
             if (got.Place != ic || got.ExitTo?.Name != "가람" || got.ThroughTo?.Name != "나루" || !got.RightExit || got.RightTo != got.ExitTo) return "나들목의 지명 " + got.ExitTo?.Name + " " + got.ThroughTo?.Name;

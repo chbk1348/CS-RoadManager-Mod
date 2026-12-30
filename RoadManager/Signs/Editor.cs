@@ -230,6 +230,7 @@ namespace RoadManager.Signs
                 Numbers.Sync(); // 이름이 없어 비어 있던 판도 채움
             }
             Speeds.Tick();
+            Talk.Tick();
             Leds.Tick();
             if (open && pane == Pane.Flow) Flows.Tick();
             GameUi(open);
@@ -290,6 +291,7 @@ namespace RoadManager.Signs
                     placed.Clear();
                     if (routes) RouteMarks();
                     if (spots) PlaceMarks();
+                    if (Setting.Current.CarNotes) Trip.OnGUI();
                 }
                 return;
             }
@@ -941,7 +943,7 @@ namespace RoadManager.Signs
 
         static void Spots(Camera cam, Sign s, int field)
         {
-            if (s?.Model == null) return;
+            if (s?.Model == null || !s.Model.Ready) return;
             var turn = Quaternion.Euler(0f, s.Face, 0f);
             var foot = s.Spot;
             foreach (var p in s.Model.Panels)
@@ -1048,11 +1050,11 @@ namespace RoadManager.Signs
             var eye = cam.transform.position;
             bool built = false;
             foreach (var s in SignSave.All)
-                if (s != Editor.Moving || tool == null || !tool.Placed) One(s, eye, ref built);
+                if (s != Editor.Moving || tool == null || !tool.Placed) One(s, eye, ref built, whole: open);
             for (int i = 0; Editor.Ghost(i, out var ghost); i++)
-                if (ghost != null) One(ghost, eye, ref built);
+                if (ghost != null) One(ghost, eye, ref built, whole: true);
             foreach (var s in Posts.All) One(s, eye, ref built, PostDistance);
-            if (open && tool != null && tool.Draft != null && tool.Placed) One(tool.Draft, eye, ref built);
+            if (open && tool != null && tool.Draft != null && tool.Placed) One(tool.Draft, eye, ref built, whole: true);
             Fences.Draw(eye, layer, block);
             if (built) busyAt = Time.frameCount;
             else if (busyAt != 0 && !open && Time.frameCount - busyAt > 600)
@@ -1062,7 +1064,8 @@ namespace RoadManager.Signs
             }
         }
 
-        static void One(Sign s, Vector3 eye, ref bool built, float seen = FarDistance)
+        /// <summary>whole = 한 프레임에 다 만듦(고치는 동안 깜빡이지 않게). 아니면 판을 프레임마다 하나씩.</summary>
+        static void One(Sign s, Vector3 eye, ref bool built, float seen = FarDistance, bool whole = false)
         {
             var at = s.Spot;
             float d = (at - eye).magnitude;
@@ -1077,13 +1080,18 @@ namespace RoadManager.Signs
             {
                 Free(s);
             }
-            if (s.Model == null)
+            if (s.Model == null || !s.Model.Ready)
             {
                 if (built) return;
                 built = true;
                 try
                 {
-                    s.Model = SignModel.Build(s);
+                    s.Model ??= SignModel.Build(s);
+                    while (!s.Model.Ready)
+                    {
+                        s.Model.Step(s);
+                        if (!whole) break;
+                    }
                 }
                 catch (Exception e)
                 {
@@ -1091,6 +1099,7 @@ namespace RoadManager.Signs
                     CSModernLog.Exception(e, "안내판 만들기 · 이 안내판은 고칠 때까지 그리지 않음(저장은 그대로)");
                     return;
                 }
+                if (!s.Model.Ready) return;
             }
             if (d < NearDistance && s.Model.Near == null && !built)
             {

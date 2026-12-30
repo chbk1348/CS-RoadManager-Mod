@@ -14,8 +14,8 @@ namespace RoadManager.Traffic
     /// </summary>
     internal static class Speeds
     {
-        /// <summary>프레임마다 훑는 차 칸 수 · 값을 섞는 시간(초, 게임 속도 1 기준) · 게임 속도 값 → km/h(차로 속도 1 = 8 = 50km/h).</summary>
-        const int Slice = 1024;
+        /// <summary>한 바퀴를 도는 프레임 수(차 칸이 늘어도 같게) · 프레임마다 적어도 훑는 칸 수 · 값을 섞는 시간(초, 게임 속도 1 기준) · 게임 속도 값 → km/h(차로 속도 1 = 8 = 50km/h).</summary>
+        const int Round = 64, Least = 1024;
         const float Mix = 40f;
         internal const float Kmh = 6.25f;
         /// <summary>흐름 기록: 몇 초마다 · 많아야 몇 점(30분).</summary>
@@ -27,6 +27,8 @@ namespace RoadManager.Traffic
 
         /// <summary>칸 번호 = 구간 × 2 (+ 1 이면 끝 → 시작 쪽). cars = 그 칸에 늘 있는 차 수, ratio · speed 는 차 수를 곱해 둔 값.</summary>
         static float[] cars, ratio, speed, nowCars, nowRatio, nowSpeed;
+        /// <summary>값이 있는 칸 번호(cars 나 nowCars 가 0 이 아닌 것만). 칸이 수십만이라 섞을 때 이것만 봄.</summary>
+        static readonly List<int> used = new();
         static int at;
         static uint since;
         /// <summary>warm = 지금까지 섞인 몫(0 → 1). 막 재기 시작했을 때 차 수가 적게 나오는 것을 바로잡음.</summary>
@@ -56,6 +58,7 @@ namespace RoadManager.Traffic
         internal static void Clear()
         {
             cars = ratio = speed = nowCars = nowRatio = nowSpeed = null;
+            used.Clear();
             at = 0;
             since = 0;
             cityCars = citySpeed = sumCars = sumSpeed = wait = warm = 0f;
@@ -78,17 +81,11 @@ namespace RoadManager.Traffic
                 if (sim.SimulationPaused) return;
                 if (cars == null)
                 {
-                    int n = (int)Singleton<NetManager>.instance.m_segments.m_size * 2;
-                    cars = new float[n];
-                    ratio = new float[n];
-                    speed = new float[n];
-                    nowCars = new float[n];
-                    nowRatio = new float[n];
-                    nowSpeed = new float[n];
+                    Room((int)Singleton<NetManager>.instance.m_segments.m_size * 2);
                     since = sim.m_currentFrameIndex;
                 }
                 var all = Singleton<VehicleManager>.instance.m_vehicles.m_buffer;
-                int end = Mathf.Min(all.Length, at + Slice);
+                int end = Mathf.Min(all.Length, at + Mathf.Max(Least, all.Length / Round));
                 for (; at < end; at++) Take(ref all[at]);
                 if (at >= all.Length)
                 {
@@ -138,11 +135,17 @@ namespace RoadManager.Traffic
             // 회전 값이 0 인 차 에셋이나 튄 속도는 숫자가 아닌 값이 되고, 한 번 섞이면 평균이 끝까지 망가짐(그래서 거꾸로 견줌)
             if (!(free >= 0.1f) || !(go < 1000f)) return;
             int slot = Slot(pos.m_segment, (lane.m_finalDirection & NetInfo.Direction.Forward) != 0 == ((seg.m_flags & NetSegment.Flags.Invert) == 0));
-            nowCars[slot] += 1f;
-            nowRatio[slot] += Mathf.Min(1f, go / free);
-            nowSpeed[slot] += go * Kmh;
+            Put(slot, Mathf.Min(1f, go / free), go * Kmh);
             sumCars += 1f;
             sumSpeed += go * Kmh;
+        }
+
+        static void Put(int slot, float share, float kmh)
+        {
+            if (nowCars[slot] == 0f && cars[slot] == 0f) used.Add(slot);
+            nowCars[slot] += 1f;
+            nowRatio[slot] += share;
+            nowSpeed[slot] += kmh;
         }
 
         /// <summary>한 번 다 훑은 값을 섞음. dt = 지난 훑기부터 흐른 시간(초).</summary>
@@ -150,18 +153,51 @@ namespace RoadManager.Traffic
         {
             float keep = Mathf.Exp(-dt / Mix), add = 1f - keep;
             warm = warm * keep + add;
-            for (int i = 0; i < cars.Length; i++)
+            for (int k = used.Count - 1; k >= 0; k--)
             {
-                if (nowCars[i] == 0f && cars[i] == 0f) continue;
+                int i = used[k];
                 cars[i] = cars[i] * keep + nowCars[i] * add;
                 ratio[i] = ratio[i] * keep + nowRatio[i] * add;
                 speed[i] = speed[i] * keep + nowSpeed[i] * add;
-                if (cars[i] < 1e-4f) cars[i] = ratio[i] = speed[i] = 0f;
                 nowCars[i] = nowRatio[i] = nowSpeed[i] = 0f;
+                if (cars[i] >= 1e-4f) continue;
+                cars[i] = ratio[i] = speed[i] = 0f;
+                used[k] = used[used.Count - 1];
+                used.RemoveAt(used.Count - 1);
             }
             cityCars = cityCars * keep + sumCars * add;
             citySpeed = citySpeed * keep + sumSpeed * add;
             sumCars = sumSpeed = 0f;
+        }
+
+        /// <summary>같은 차가 늘 있으면 값이 그대로 남고, 떠나면 칸이 목록에서 빠지는지(도시를 열기 전에만). 맞으면 null.</summary>
+        internal static string SelfCheck()
+        {
+            Clear();
+            Room(10);
+            for (int n = 0; n < 200; n++)
+            {
+                Put(3, 0.5f, 20f);
+                Put(3, 0.5f, 20f);
+                if (n < 50) Put(7, 1f, 50f);
+                Blend(1f);
+            }
+            float all = Read(3, out float share, out float kmh), gone = Read(7, out _, out _);
+            int two = used.Count;
+            for (int n = 0; n < 900; n++) Blend(1f);
+            string bad = Mathf.Abs(all - 2f) > 0.05f || Mathf.Abs(share - 0.5f) > 0.01f || Mathf.Abs(kmh - 20f) > 0.1f || gone > 0.1f || two != 2 || used.Count != 0 || cars[3] != 0f ? "교통 재기 섞기 " + all + " " + share + " " + kmh + " " + gone + " " + two + " " + used.Count : null;
+            Clear();
+            return bad;
+        }
+
+        static void Room(int slots)
+        {
+            cars = new float[slots];
+            ratio = new float[slots];
+            speed = new float[slots];
+            nowCars = new float[slots];
+            nowRatio = new float[slots];
+            nowSpeed = new float[slots];
         }
 
         // ---------------- 제한속도

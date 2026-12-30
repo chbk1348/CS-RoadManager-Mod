@@ -39,6 +39,8 @@ namespace RoadManager.Traffic
 
         internal static string Run()
         {
+            string mix = Speeds.SelfCheck();
+            if (mix != null) return mix;
             // 100m 두 차로: 신호 앞에 한 대만 서 있으면 모름, 줄지어 서면 정체, 빠르면 한 대만 지나가도 원활
             if (Flows.Judge(0.3f, 0.1f, 0.2f) != Flow.None || Flows.Judge(8f, 0.1f, 0.2f) != Flow.Jam || Flows.Judge(8f, 0.45f, 0.2f) != Flow.Slow || Flows.Judge(0.1f, 0.9f, 0.2f) != Flow.Good || Flows.Judge(0f, 1f, 0.2f) != Flow.None) return "소통 상태";
             // 아주 짧은 구간에 한 대 선 것은 촘촘해 보여도 정체가 아님

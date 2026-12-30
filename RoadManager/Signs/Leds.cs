@@ -189,7 +189,7 @@ namespace RoadManager.Signs
                 painted = Time.frameCount;
                 Trim();
                 var v = Matrix(page?.Kind ?? kind, page, out int w, out int h);
-                var t = new Texture2D(w, h, TextureFormat.RGB24, true) { name = "전광판 화면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
+                var t = new Texture2D(Mathf.NextPowerOfTwo(w), Mathf.NextPowerOfTwo(h), TextureFormat.RGB24, true) { name = "전광판 화면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
                 SignModel.Bands(t, v, w, h);
                 t.Apply(true, false);
                 t.Compress(false);

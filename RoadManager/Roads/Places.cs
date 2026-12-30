@@ -69,6 +69,16 @@ namespace RoadManager.Roads
             return n;
         }
 
+        /// <summary>글로 말할 때의 이름. 늘 '분기점' · '나들목' · '휴게소' · '요금소'로 끝남. 이름이 없으면 번호, 번호도 없으면 뒷말만.</summary>
+        public string Spoken
+        {
+            get
+            {
+                string n = Bare(Name), no = No.Trim(), end = Kind switch { PlaceKind.Jct => "분기점", PlaceKind.Ic => "나들목", PlaceKind.Toll => "요금소", _ => "휴게소" };
+                return n.Length > 0 ? n + " " + end : no.Length > 0 ? no + "번 " + end : end;
+            }
+        }
+
         /// <summary>안내판에 적는 로마자: 비워 두었으면 이름을 읽은 것.</summary>
         public string Read(bool korean) => Roman.Trim().Length > 0 ? Roman.Trim() : Reading.Roman(Name, korean);
 
@@ -226,6 +236,22 @@ namespace RoadManager.Roads
             {
                 float d = SignTool.Flat(p.At, at);
                 if (d >= reach || p.Kind == PlaceKind.Not || only != null && p.Kind != only) continue;
+                reach = d;
+                best = p;
+            }
+            return best;
+        }
+
+        /// <summary>이 자리에서 가장 가까운 휴게소(들어가는 연결로에서 잼).</summary>
+        internal static Place RestBy(Vector3 at, float reach)
+        {
+            Place best = null;
+            foreach (var p in All)
+            {
+                if (p.Kind is not (PlaceKind.Sa or PlaceKind.Pa)) continue;
+                float d = SignTool.Flat(p.At, at);
+                foreach (var s in p.Sides) d = Mathf.Min(d, SignTool.Flat(s.At, at));
+                if (d >= reach) continue;
                 reach = d;
                 best = p;
             }
