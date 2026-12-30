@@ -268,7 +268,8 @@ namespace RoadManager.Roads
     {
         const string Key = "RoadManager.Lines";
         const uint Magic = 0x524D4C31; // "RML1"
-        const int Format = 1;
+        /// <summary>판 2: 바꾼 이름의 구간 번호 32비트(한도 모드의 전체 모드는 65535 를 넘음).</summary>
+        const int Format = 2;
 
         static byte[] whole;
         static bool blocked;
@@ -315,12 +316,22 @@ namespace RoadManager.Roads
                     whole = null;
                 }
                 var all = Lines.All;
-                if (all.Length > 0 || Names.Kept.Count > 0) serializableDataManager.SaveData(Key, Pack(all, Names.Kept, Lines.Next, Names.Off));
+                if (all.Length > 0 || Names.Kept.Count > 0) serializableDataManager.SaveData(Key, Packed(all));
                 else serializableDataManager.EraseData(Key);
             }
             catch (Exception e)
             {
                 CSModernLog.Exception(e, "노선 저장 쓰기");
+            }
+        }
+
+        /// <summary>메인 스레드가 이름 표를 고치는 사이 훑다 던지면 잠깐 쉬고 다시(세 번).</summary>
+        static byte[] Packed(Line[] all)
+        {
+            for (int left = 2; ; left--)
+            {
+                try { return Pack(all, Names.Kept, Lines.Next, Names.Off); }
+                catch (InvalidOperationException) when (left > 0) { System.Threading.Thread.Sleep(10); }
             }
         }
 
@@ -337,7 +348,7 @@ namespace RoadManager.Roads
             w.Write(kept.Count);
             foreach (var k in kept)
             {
-                w.Write(k.Key);
+                w.Write((uint)k.Key);
                 w.Write(k.Value.Old);
                 w.Write(k.Value.Now);
             }
@@ -345,13 +356,15 @@ namespace RoadManager.Roads
             return ms.ToArray();
         }
 
+        static ushort ReadId(BinaryReader r, int format) => (ushort)(format >= 2 ? r.ReadUInt32() : r.ReadUInt16());
+
         internal static Line[] Unpack(byte[] data, Dictionary<ushort, Names.Was> kept, out int next, out bool off)
         {
             using var ms = new MemoryStream(data);
             var r = new BinaryReader(ms);
             if (r.ReadUInt32() != Magic) throw new InvalidDataException("머리 표가 다름");
             int format = r.ReadInt32();
-            if (format != Format) throw new InvalidDataException("모르는 저장 판 " + format);
+            if (format < 1 || format > Format) throw new InvalidDataException("모르는 저장 판 " + format);
             next = r.ReadInt32();
             off = r.ReadBoolean();
             int n = r.ReadInt32();
@@ -359,7 +372,11 @@ namespace RoadManager.Roads
             var all = new Line[n];
             for (int i = 0; i < n; i++) all[i] = Line.Read(r);
             kept.Clear();
-            for (int i = r.ReadInt32(); i > 0; i--) kept[r.ReadUInt16()] = new Names.Was { Old = r.ReadString(), Now = r.ReadString() };
+            for (int i = r.ReadInt32(); i > 0; i--)
+            {
+                ushort id = ReadId(r, format);
+                kept[id] = new Names.Was { Old = r.ReadString(), Now = r.ReadString() };
+            }
             return all;
         }
     }

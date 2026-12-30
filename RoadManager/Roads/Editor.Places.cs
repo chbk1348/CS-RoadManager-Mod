@@ -11,7 +11,7 @@ namespace RoadManager.Signs
     {
         const string IcPlace = "M12 21V11M12 11L6 5M12 11l6-6M6 9V5h4M14 5h4v4";
 
-        static readonly string[] PlaceNames = { "분기점(JCT)", "나들목(IC)", "휴게소(SA)", "주차 구역(PA)", "요금소", "아님(숨김)" }, PlaceShort = { "JCT", "IC", "SA", "PA", "요금소", "숨김" };
+        static readonly string[] PlaceNames = { "분기점(JCT)", "나들목(IC)", "휴게소(SA)", "주차 구역(PA)", "요금소", "아님(숨김)" };
 
         /// <summary>고치는 중인 곳 · 지도에서 새로 찍는 중.</summary>
         static Place place;
@@ -83,25 +83,60 @@ namespace RoadManager.Signs
             var cam = Camera.main;
             if (!Draw.Repaint || cam == null) return;
             foreach (var p in Places.All)
-                if (p.Kind != PlaceKind.Not || p == place) MapLabel.Put(cam, p.At, p.Title, PlaceShort[(int)p.Kind], p == place ? MapLabel.State.Hot : MapLabel.State.Plain);
+            {
+                if (p.Kind == PlaceKind.Not && p != place) continue;
+                for (int i = 0; i < p.Spots; i++)
+                {
+                    if (!p.Spot(i, out var at, out byte way)) continue;
+                    var s = cam.WorldToScreenPoint(at);
+                    if (s.z <= 0f) continue;
+                    var t = p.Label(Setting.Current.Korean, way);
+                    PaintPlace(PlaceRect(s, t), t, p.Kind == PlaceKind.Not, p == place);
+                }
+            }
         }
 
-        /// <summary>평소 지도의 분기점 · 나들목 이름표. 가까운 것이 겹치면 분기점이 먼저.</summary>
+        /// <summary>지도 앱의 고속도로 표지처럼: 작은 녹색 네모에 흰 굵은 글 두 줄, 자리 한가운데에.</summary>
+        static readonly Color PlaceGreen = Color.Lerp(Pal.Grass, Pal.RoadSignGreen, 0.25f);
+
+        static Rect PlaceRect(Vector3 screen, string[] text)
+        {
+            float w = 0f;
+            foreach (string t in text) w = Mathf.Max(w, Draw.TextWidth(t, Ux.FontCaption, true));
+            w = Mathf.Ceil(w) + Gap * 1.5f;
+            float h = text.Length * PlaceLine + Gap * 0.5f;
+            return new Rect(Mathf.Round(screen.x / Draw.S - w * 0.5f), Mathf.Round((Screen.height - screen.y) / Draw.S - h * 0.5f), w, h);
+        }
+
+        const float PlaceLine = 15f;
+
+        static void PaintPlace(Rect r, string[] text, bool hidden, bool hot)
+        {
+            if (hot) Draw.Round(new Rect(r.x - 2f, r.y - 2f, r.width + 4f, r.height + 4f), Pal.RoadSignInk, Ux.RadiusTag);
+            Draw.Fill(r, hidden ? Pal.TagIntercity : PlaceGreen);
+            for (int i = 0; i < text.Length; i++) Draw.Text(new Rect(r.x, r.y + Gap * 0.25f + PlaceLine * i, r.width, PlaceLine), text[i], Ux.FontCaption, Pal.RoadSignInk, true, TextAnchor.MiddleCenter);
+        }
+
+        /// <summary>평소 지도의 분기점 · 나들목 · 휴게소 이름표. 가까운 것이 겹치면 그 차례로 먼저.</summary>
         static void PlaceMarks()
         {
             var cam = Camera.main;
             if (!Draw.Repaint || cam == null) return;
-            for (var kind = PlaceKind.Jct; kind <= PlaceKind.Ic; kind++)
+            for (var kind = PlaceKind.Jct; kind <= PlaceKind.Pa; kind++)
                 foreach (var p in Places.All)
                 {
                     if (p.Kind != kind || p.Lost) continue;
-                    var s = cam.WorldToScreenPoint(p.At);
-                    if (s.z <= 0f || !Open && Draw.IsOccludedByGame(s)) continue;
-                    string sub = p.Tag.Length > 0 ? p.Tag : null;
-                    var r = MapLabel.At(new Vector2(s.x, Screen.height - s.y) / Draw.S, PlaceShort[(int)kind], sub);
-                    if (r.xMax < 0f || r.x > Draw.Width || r.yMax < 0f || r.y > Draw.Height || Crowded(r)) continue;
-                    placed.Add(r);
-                    MapLabel.Paint(r, PlaceShort[(int)kind], sub);
+                    for (int i = 0; i < p.Spots; i++)
+                    {
+                        if (!p.Spot(i, out var at, out byte way)) continue;
+                        var s = cam.WorldToScreenPoint(at);
+                        if (s.z <= 0f || !Open && Draw.IsOccludedByGame(s)) continue;
+                        var t = p.Label(Setting.Current.Korean, way);
+                        var r = PlaceRect(s, t);
+                        if (r.xMax < 0f || r.x > Draw.Width || r.yMax < 0f || r.y > Draw.Height || Crowded(r)) continue;
+                        placed.Add(r);
+                        PaintPlace(r, t, false, false);
+                    }
                 }
         }
 
@@ -138,7 +173,7 @@ namespace RoadManager.Signs
                     cam.m_targetSize = 900f;
                 }
             Line(w);
-            if (SwitchRow(w, "평소에도 지도에 분기점 · 나들목 보이기", Setting.Current.PlaceMarks))
+            if (SwitchRow(w, "평소에도 지도에 분기점 · 나들목 · 휴게소 보이기", Setting.Current.PlaceMarks))
             {
                 Setting.Current.PlaceMarks = !Setting.Current.PlaceMarks;
                 Setting.Save();

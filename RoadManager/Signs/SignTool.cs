@@ -17,6 +17,8 @@ namespace RoadManager.Signs
         const float PostGap = 0.4f, GantryGap = 0.9f, OutGap = 1.7f;
         /// <summary>인도가 없는 쪽(고속도로 갓길): 기둥은 아스팔트 끝에서 이만큼 안쪽 · 차로 끝에서 갓길로 볼 가장 먼 거리.</summary>
         const float Inside = 0.45f, Shoulder = 3.5f;
+        /// <summary>옆 길의 아스팔트가 이만큼(m) 안으로 붙어 있으면 이어진 길로 봄 · 길 가운데에서 이어 볼 가장 먼 끝.</summary>
+        const float Touch = 1f, Widest = 20f;
         /// <summary>왕복 도로에서 문형 기둥이 설 수 있는 가운데 틈(m).</summary>
         const float MedianMin = 1f;
         /// <summary>기둥 가운데에서 판 안쪽 끝까지(m).</summary>
@@ -226,6 +228,97 @@ namespace RoadManager.Signs
         /// <summary>우리 차로 끝(own)과 건너편 차로 끝(other) 사이가 least 보다 넓으면 그 가운데를 넘지 않게. 겹치는 길(own 보다 안쪽)은 그대로.</summary>
         internal static float Between(float own, float other, float post, float least) => other - own >= least ? Mathf.Min(post, (own + other) * 0.5f) : post;
 
+        /// <summary>길 한쪽의 끝(길 가운데에서 m): 가장 바깥 차로의 끝 · 끝선 · 도로 폭의 끝, 그리고 인도가 없는지.</summary>
+        internal struct Rim
+        {
+            public float Own, Edge, Half;
+            public bool Bare;
+        }
+
+        /// <summary>
+        /// 이 자리의 side 쪽 길 끝. 합류 · 분기 구간처럼 같은 쪽으로 가는 옆 길이 맞닿아 있으면 거기까지 한 길로 봄.
+        /// dir · right = 차로 자리의 기준(뒤집힌 구간이면 돌린 것), go = 그쪽 차가 가는 쪽.
+        /// </summary>
+        internal static Rim End(ushort self, Vector3 mid, Vector3 dir, Vector3 right, float side, Vector3 go)
+        {
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            var toward = right * side;
+            var rim = Rims(self, mid, dir, right, side, out _);
+            Around(mid + toward * rim.Edge);
+            for (int pass = 0; pass < 4; pass++)
+            {
+                bool more = false;
+                foreach (ushort id in around)
+                {
+                    if (id == self || b[id].Info.m_lanes == null) continue;
+                    b[id].GetClosestPositionAndDirection(mid + toward * rim.Edge, out var q, out var d);
+                    float along = Vector3.Dot(d, go);
+                    if (Mathf.Abs(q.y - mid.y) > 1.5f || Mathf.Abs(Vector3.Dot(q - mid, dir)) > 4f || Mathf.Abs(along) < 0.9f || Route.Ways(id) != (along > 0f ? 1 : 2)) continue;
+                    if ((b[id].m_flags & NetSegment.Flags.Invert) != 0) d = -d;
+                    var r = new Vector3(d.z, 0f, -d.x);
+                    var o = Rims(id, q, d, r, Vector3.Dot(r, toward) >= 0f ? 1f : -1f, out float near);
+                    float at = Vector3.Dot(q - mid, toward);
+                    if (!Joins(rim.Edge, at - near, at + o.Edge)) continue;
+                    rim = new Rim { Own = Mathf.Max(rim.Own, at + o.Own), Edge = at + o.Edge, Half = at + o.Half, Bare = o.Bare };
+                    more = true;
+                }
+                if (!more) break;
+            }
+            return rim;
+        }
+
+        /// <summary>옆 길의 아스팔트(near ~ far)가 우리 끝선에 맞닿아 더 바깥까지 이어짐.</summary>
+        internal static bool Joins(float edge, float near, float far) => near <= edge + Touch && far > edge + 0.1f && far <= Widest;
+
+        /// <summary>이 구간만의 side 쪽 끝. back = 반대쪽 끝선까지.</summary>
+        static Rim Rims(ushort id, Vector3 mid, Vector3 dir, Vector3 right, float side, out float back)
+        {
+            var info = Singleton<NetManager>.instance.m_segments.m_buffer[id].Info;
+            Stretch(id, mid, dir, right, out float r, out float l);
+            float k = side > 0f ? r : l;
+            Lanes(info, side, out _, out float edge, out back, out _, out _, out _);
+            back *= side > 0f ? l : r;
+            float own = 0f;
+            foreach (var lane in info.m_lanes)
+                if (Car(lane)) own = Mathf.Max(own, lane.m_position * side + lane.m_width * 0.5f);
+            return new Rim { Own = own * k, Edge = edge * k, Half = info.m_halfWidth * k, Bare = Bare(info, side) };
+        }
+
+        /// <summary>이 자리의 길이 에셋의 폭보다 몇 배 넓은지(오른쪽 r · 왼쪽 l). 노드에서 폭이 바뀌거나 Node Controller 로 늘린 길은 양쪽이 따로 벌어짐.</summary>
+        static void Stretch(ushort id, Vector3 mid, Vector3 dir, Vector3 right, out float r, out float l)
+        {
+            r = l = 1f;
+            float half = Singleton<NetManager>.instance.m_segments.m_buffer[id].Info.m_halfWidth;
+            if (half < 0.5f) return;
+            float a = Across(id, true, mid, dir, right), b = Across(id, false, mid, dir, right);
+            r = Mathf.Clamp(Mathf.Max(a, b) / half, 0.7f, 2f);
+            l = Mathf.Clamp(-Mathf.Min(a, b) / half, 0.7f, 2f);
+        }
+
+        /// <summary>도로 한쪽 옆선이 이 자리를 가로지르는 곳(오른쪽 +). 옆선이 여기까지 안 오면 가까운 끝.</summary>
+        static float Across(ushort id, bool left, Vector3 mid, Vector3 dir, Vector3 right)
+        {
+            ref var seg = ref Singleton<NetManager>.instance.m_segments.m_buffer[id];
+            var c = new Bezier3();
+            seg.CalculateCorner(id, true, true, left, out c.a, out var from, out bool smoothA);
+            seg.CalculateCorner(id, true, false, !left, out c.d, out var to, out bool smoothD);
+            NetSegment.CalculateMiddlePoints(c.a, from, c.d, to, smoothA, smoothD, out c.b, out c.c);
+            return Cross(c, mid, dir, right);
+        }
+
+        internal static float Cross(Bezier3 c, Vector3 mid, Vector3 dir, Vector3 right)
+        {
+            bool back = Vector3.Dot(c.d - c.a, dir) < 0f;
+            float lo = 0f, hi = 1f;
+            for (int i = 0; i < 12; i++)
+            {
+                float t = (lo + hi) * 0.5f;
+                if (Vector3.Dot(c.Position(t) - mid, dir) < 0f != back) lo = t;
+                else hi = t;
+            }
+            return Vector3.Dot(c.Position((lo + hi) * 0.5f) - mid, right);
+        }
+
         internal static bool Car(NetInfo.Lane l) => (l.m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.TransportVehicle)) != 0 && (l.m_vehicleType & VehicleInfo.VehicleType.Car) != 0;
 
         /// <summary>t 쪽(+1 오른쪽 · -1 왼쪽)으로 나갈 때 처음 닿는 차로 끝. skip 쪽으로 가는 차로는 뺌. 없으면 아주 큰 값.</summary>
@@ -263,9 +356,13 @@ namespace RoadManager.Signs
             }
             var right = new Vector3(dir.z, 0f, -dir.x);
             float side = Vector3.Dot(hit - mid, right) >= 0f ? 1f : -1f;
-            if (!Lanes(info, side, out bool forward, out float edge, out float far, out float laneA, out float laneB, out int lanes)) return "차가 다니지 않는 길이에요";
+            if (!Lanes(info, side, out bool forward, out _, out _, out float laneA, out float laneB, out int lanes)) return "차가 다니지 않는 길이에요";
             // 뒤로 가는 차로면 눈을 돌려 봄: 옆 자리도 뒤집힘
             var go = forward ? dir : -dir;
+            Stretch(id, mid, dir, right, out float kr, out float kl);
+            laneA *= laneA > 0f ? kr : kl;
+            laneB *= laneB > 0f ? kr : kl;
+            var near = End(id, mid, dir, right, side, go);
             float turn = forward ? 1f : -1f;
             s.Yaw = Mathf.Atan2(go.x, go.z) * Mathf.Rad2Deg;
             s.Left = side * turn < 0f;
@@ -275,24 +372,25 @@ namespace RoadManager.Signs
             s.Distance = Ahead(s, id, mid, forward != inverted);
             Route.Fill(s, id, mid, forward != inverted);
             bool high = Faces.Gantry(s.Kind);
-            float half = info.m_halfWidth;
-            edgeA = mid + right * (side * edge) - dir * 5f;
+            edgeA = mid + right * (side * near.Edge) - dir * 5f;
             edgeB = edgeA + dir * 10f;
             edgeC = edgeD = Vector3.zero;
             if (high)
             {
                 // 갓길 끝에, 고가면 다리 옆면 바깥 받침에
-                float Off(float t, float end) => !Bare(info, t) ? end + GantryGap : High(mid, right, t * (half + ShelfGap)) ? half + ShelfGap : end - Inside;
-                float ownNear = side > 0f ? laneB : -laneA, ownFar = side > 0f ? -laneA : laneB;
+                float Off(float t, Rim e) => !e.Bare ? e.Edge + GantryGap : High(mid, right, t * (e.Half + ShelfGap)) ? e.Half + ShelfGap : e.Edge - Inside;
+                var far = End(id, mid, dir, right, -side, Route.Ways(id) == 3 ? -go : go);
+                float ownFar = side > 0f ? -laneA : laneB, offNear = Off(side, near), offFar = Off(-side, far);
                 // 왕복 도로는 가운데에 기둥 설 틈이 있으면 거기까지, 없으면 길 전체를 건넘
-                float over = Between(ownFar, NearLane(info, -side, forward ? NetInfo.Direction.Forward : NetInfo.Direction.Backward), Off(-side, far), MedianMin);
-                float a = Clear(id, mid, dir, right * side, ownNear, Off(side, edge)) * side, b = Clear(id, mid, dir, right * -side, ownFar, over) * -side;
+                float over = Between(ownFar, NearLane(info, -side, forward ? NetInfo.Direction.Forward : NetInfo.Direction.Backward) * (side > 0f ? kl : kr), offFar, MedianMin);
+                float a = Clear(id, mid, dir, right * side, near.Own, offNear) * side, b = Clear(id, mid, dir, right * -side, over < offFar ? ownFar : far.Own, over) * -side;
                 float l = Mathf.Min(a, b), r = Mathf.Max(a, b), sideA = a * side, sideB = b * -side;
+                float halfL = side > 0f ? far.Half : near.Half, halfR = side > 0f ? near.Half : far.Half;
                 s.At = mid;
-                s.FootL = Foot(mid, right, l, half) - mid.y;
-                s.FootR = Foot(mid, right, r, half) - mid.y;
-                s.ShelfL = Shelf(mid, right, l, half);
-                s.ShelfR = Shelf(mid, right, r, half);
+                s.FootL = Foot(mid, right, l, halfL) - mid.y;
+                s.FootR = Foot(mid, right, r, halfR) - mid.y;
+                s.ShelfL = Shelf(mid, right, l, halfL);
+                s.ShelfR = Shelf(mid, right, r, halfR);
                 if (turn < 0f)
                 {
                     float t = l;
@@ -308,16 +406,16 @@ namespace RoadManager.Signs
                 s.PostL = l;
                 s.PostR = r;
                 // 옆길 때문에 안쪽에 섰으면 기둥 자리를, 아니면 길 끝을 보임
-                float End(float end, float post, float off) => post < off - 0.01f ? Mathf.Min(end, post) : end;
-                edgeA = mid + right * (side * End(edge, sideA, Off(side, edge))) - dir * 5f;
+                float Line(float end, float post, float off) => post < off - 0.01f ? Mathf.Min(end, post) : end;
+                edgeA = mid + right * (side * Line(near.Edge, sideA, offNear)) - dir * 5f;
                 edgeB = edgeA + dir * 10f;
-                edgeC = mid - right * (side * End(far, sideB, Off(-side, far))) - dir * 5f;
+                edgeC = mid - right * (side * Line(far.Edge, sideB, offFar)) - dir * 5f;
                 edgeD = edgeC + dir * 10f;
             }
             else
             {
                 bool wide = s.Kind == Kind.KrOut;
-                float off = edge + (wide ? OutGap : Bare(info, side) ? -Inside : PostGap), clear = half + (wide ? ShelfOut : ShelfGap);
+                float half = near.Half, off = near.Edge + (wide ? OutGap : near.Bare ? -Inside : PostGap), clear = half + (wide ? ShelfOut : ShelfGap);
                 // 고가에서는 난간에 박히지 않게 다리 바깥으로(길 안쪽에 여유가 있으면 그대로 길 위)
                 if (off > half - 0.6f && off < clear && High(mid, right, side * clear)) off = clear;
                 float post = side * off, lane = (s.LaneR - s.LaneL) / lanes, use = lane * Mathf.Min(2, lanes);
@@ -357,14 +455,14 @@ namespace RoadManager.Signs
         /// <summary>고가 옆에 선 기둥에서 다리 옆면까지(m). 땅이나 길 위에 서면 0.</summary>
         static float Shelf(Vector3 mid, Vector3 right, float x, float half) => Mathf.Abs(x) > half + 0.2f && High(mid, right, x) ? Mathf.Abs(x) - half : 0f;
 
-        /// <summary>옛 규칙으로 갓길 안쪽이나 고가 옆 허공에 선 것: 같은 길 · 같은 쪽에 다시 맞춘 사본, 그럴 것이 없으면 null.</summary>
+        /// <summary>옛 규칙으로 갓길이나 합류 구간 안쪽, 고가 옆 허공에 선 것: 같은 길 · 같은 쪽에 다시 맞춘 사본, 그럴 것이 없으면 null.</summary>
         internal Sign Lifted(Sign s)
         {
-            if (s.ShelfL + s.ShelfR > 0f || s.Kind == Kind.KrOut || Faces.Twin(s.Kind) || !Route.Road(s, out ushort seg, out var mid, out _)) return null;
+            if (s.Kind == Kind.KrOut || Faces.Twin(s.Kind) || !Route.Road(s, out ushort seg, out var mid, out _)) return null;
             float half = Singleton<NetManager>.instance.m_segments.m_buffer[seg].Info.m_halfWidth;
             var right = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.right;
             var made = s.Copy();
-            return Snap(made, mid + right * (s.Left ? -half : half), seg) == null && (made.ShelfL + made.ShelfR > 0f || Flat(made.At, s.At) > 0.3f || Mathf.Abs(made.PostL - s.PostL) > 0.3f || Mathf.Abs(made.PostR - s.PostR) > 0.3f) ? made : null;
+            return Snap(made, mid + right * (s.Left ? -half : half), seg) == null && (Mathf.Abs(made.ShelfL + made.ShelfR - s.ShelfL - s.ShelfR) > 0.3f || Flat(made.At, s.At) > 0.3f || Mathf.Abs(made.PostL - s.PostL) > 0.3f || Mathf.Abs(made.PostR - s.PostR) > 0.3f) ? made : null;
         }
 
         /// <summary>

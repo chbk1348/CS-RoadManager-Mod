@@ -31,6 +31,12 @@ namespace RoadManager.Signs
             if (SignTool.Between(6f, 8f, 8.9f, 0f) != 7f || SignTool.Between(6f, 20f, 8.9f, 0f) != 8.9f || SignTool.Between(6f, 5f, 8.9f, 0f) != 8.9f || SignTool.Between(-0.2f, 0.2f, 8.9f, 1f) != 8.9f) return "문형 기둥 자리";
             // 인도가 있으면 연석까지, 없으면 갓길 끝까지(길 폭이 아주 넓게 잡힌 에셋은 차로에서 3.5m 까지)
             if (SignTool.Edge(8f, 2f, 5f, false) != 6f || SignTool.Edge(8f, 2f, 6f, true) != 8f || SignTool.Edge(20f, 2f, 6f, true) != 18f || SignTool.Edge(30f, 25f, 6f, true) != 9.5f || SignTool.Edge(8f, 3f, 7f, false) != 7f) return "길 끝선";
+            // 맞닿은 합류 차로까지 한 길 · 떨어진 길 · 안쪽에 겹친 길 · 너무 먼 끝은 뺌
+            if (!SignTool.Joins(8f, 8.5f, 12f) || !SignTool.Joins(8f, 2f, 11f) || SignTool.Joins(8f, 9.5f, 13f) || SignTool.Joins(8f, -8f, 8f) || SignTool.Joins(8f, 8f, 24f)) return "맞닿은 길";
+            // 앞으로 갈수록 벌어지는 옆선, 어느 끝에서 시작하든 같음 · 못 미치면 가까운 끝
+            var wing = new ColossalFramework.Math.Bezier3(new Vector3(8f, 0f, 0f), new Vector3(9f, 0f, 10f), new Vector3(10f, 0f, 20f), new Vector3(11f, 0f, 30f));
+            foreach (var c in new[] { wing, wing.Invert() })
+                if (Mathf.Abs(SignTool.Cross(c, Vector3.forward * 15f, Vector3.forward, Vector3.right) - 9.5f) > 0.02f || Mathf.Abs(SignTool.Cross(c, Vector3.back * 5f, Vector3.forward, Vector3.right) - 8f) > 0.02f) return "길 옆선";
             string way = CheckRoute();
             if (way != null) return "거리: " + way;
             var arrow = Sign.New(Kind.KrAhead, true);

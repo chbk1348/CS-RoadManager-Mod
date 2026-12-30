@@ -44,6 +44,7 @@ namespace RoadManager.Roads
                             if (!on.ContainsKey(s.Seg)) on.Add(s.Seg, l);
                 }
             var w = Bundle.Roads();
+            Places.Aim(w, Lines.All);
             foreach (var p in Towns.Count(w, Places.Of, Lines.All)) Places.Refresh(p);
             Sign[] all = null;
             var was = SignSave.All;

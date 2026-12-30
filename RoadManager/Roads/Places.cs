@@ -27,6 +27,33 @@ namespace RoadManager.Roads
         // 찾은 것(저장하지 않음)
         public PlaceKind Judged;
         public bool Lost;
+        /// <summary>휴게소가 상행 · 하행에 따로 있으면 그 들어가는 곳마다 하나(지도 이름표의 자리).</summary>
+        public Side[] Sides = new Side[0];
+
+        /// <summary>방향: 상행 = 노선의 기점(처음 찍은 점) 쪽으로, 하행 = 기점에서 멀어짐, 0 = 모름.</summary>
+        internal const byte Up = 1, Down = 2;
+
+        internal sealed class Side
+        {
+            public ushort Node;
+            public Vector3 At;
+            public byte Way;
+        }
+
+        /// <summary>지도에 띄울 이름표 수 · i 번째의 자리와 방향. 휴게소만 방향마다 따로.</summary>
+        public int Spots => Kind is PlaceKind.Sa or PlaceKind.Pa && Sides.Length > 0 ? Sides.Length : 1;
+
+        public bool Spot(int i, out Vector3 at, out byte way)
+        {
+            at = At;
+            way = 0;
+            if (Kind is not (PlaceKind.Sa or PlaceKind.Pa) || Sides.Length == 0) return true;
+            at = Sides[i].At;
+            way = Sides[i].Way;
+            for (int k = 0; k < i && way != 0; k++)
+                if (Sides[k].Way == way) return false; // 같은 방향에 들어가는 곳이 둘이면 이름표는 하나
+            return true;
+        }
 
         public bool Named => No.Trim().Length + Name.Trim().Length > 0;
 
@@ -60,6 +87,50 @@ namespace RoadManager.Roads
             }
         }
 
+        readonly string[][] sign = new string[3][];
+        string signNo, signName, signRoman;
+        PlaceKind signKind;
+        bool signKorean;
+        /// <summary>
+        /// 지도 이름표의 글: 로마자 · 그 나라 말(예: Osaka JCT · 大阪JCT). 이름이 없거나 못 읽으면 한 줄. 늘 떠 있어 바뀔 때만 다시 지음.
+        /// 일본의 휴게소를 한국어로 적었으면 첫 줄은 한국어(예: 오사카 휴게소(상행) · 大阪 SA (上り)).
+        /// </summary>
+        public string[] Label(bool korean, byte way = 0)
+        {
+            if (signNo != No || signName != Name || signRoman != Roman || signKind != Kind || signKorean != korean) Array.Clear(sign, 0, sign.Length);
+            else if (sign[way] != null) return sign[way];
+            signNo = No;
+            signName = Name;
+            signRoman = Roman;
+            signKind = Kind;
+            signKorean = korean;
+            string end = Kind switch { PlaceKind.Jct => "JCT", PlaceKind.Ic => "IC", PlaceKind.Sa => "SA", PlaceKind.Pa => "PA", PlaceKind.Toll => korean ? "요금소" : "料金所", _ => "숨김" };
+            string name = Bare(Name), roman = Bare(Read(korean));
+            if (name.Length == 0) return sign[way] = new[] { (end + " " + No.Trim()).Trim() + Toward(korean, way) };
+            bool rest = Kind is PlaceKind.Sa or PlaceKind.Pa;
+            if (rest)
+            {
+                string kor = name + (Kind == PlaceKind.Sa ? " 휴게소" : " PA") + Toward(true, way), jp = Reading.Japanese(name) + " " + end + Toward(false, way);
+                string first = !korean && Reading.Korean(name) ? kor : roman.Length == 0 || roman == name ? null : roman + " " + end, last = korean ? kor : jp;
+                return sign[way] = first == null ? new[] { last } : new[] { first, last };
+            }
+            string own = (korean ? name : Reading.Japanese(name)) + end;
+            return sign[way] = roman.Length == 0 || roman == name ? new[] { own } : new[] { roman + " " + (Kind == PlaceKind.Toll ? "TG" : end), own };
+        }
+
+        static string Toward(bool korean, byte way) => way == 0 ? "" : korean ? way == Up ? "(상행)" : "(하행)" : way == Up ? " (上り)" : " (下り)";
+
+        static readonly string[] Ends = { "분기점", "나들목", "휴게소", "요금소", "JCT.", "JCT", "IC", "SA", "PA" };
+
+        /// <summary>적은 이름에 이미 붙은 뒷말을 뗌(두 번 붙지 않게).</summary>
+        static string Bare(string name)
+        {
+            name = name.Trim();
+            foreach (string e in Ends)
+                if (name.Length > e.Length && name.EndsWith(e, StringComparison.Ordinal)) return name.Substring(0, name.Length - e.Length).Trim();
+            return name;
+        }
+
         public void Write(BinaryWriter w)
         {
             w.Write(Id);
@@ -87,6 +158,8 @@ namespace RoadManager.Roads
         public ushort Node;
         public PlaceKind Kind;
         public Vector3 At;
+        /// <summary>연결로들의 가운데(휴게소가 있는 쪽).</summary>
+        public Vector3 Mid;
         public ushort[] Ramps = new ushort[0];
     }
 
@@ -226,7 +299,9 @@ namespace RoadManager.Roads
             if (kind == PlaceKind.Pa)
                 foreach (ushort s in ramps)
                     if (rest.Contains(s)) kind = PlaceKind.Sa;
-            gores.Add(new Gore { Node = node, Kind = kind, At = at, Ramps = ramps });
+            var mid = Vector3.zero;
+            foreach (ushort s in ramps) mid += Singleton<NetManager>.instance.m_segments.m_buffer[s].m_middlePosition / ramps.Length;
+            gores.Add(new Gore { Node = node, Kind = kind, At = at, Mid = ramps.Length > 0 ? mid : at, Ramps = ramps });
         }
 
         /// <summary>이 연결로에 건물이나 휴게소 형식 주차장이 붙어 있음.</summary>
@@ -314,6 +389,7 @@ namespace RoadManager.Roads
                 was.Judged = kind;
                 was.Lost = false;
                 was.At = at;
+                was.Sides = g.FindAll(o => o.Node != 0).ConvertAll(o => new Place.Side { Node = o.Node, At = o.Mid }).ToArray();
                 if (!was.Fixed) was.Kind = kind;
                 foreach (var one in g)
                     if (one.Node != 0) of[one.Node] = was.Id;
@@ -334,6 +410,28 @@ namespace RoadManager.Roads
                 if (name.Length == 0 || name == p.Name) continue;
                 p.Roman = Reading.Follow(p.Name, name, p.Roman, Setting.Current.Korean);
                 p.Name = name;
+            }
+        }
+
+        /// <summary>휴게소마다 들어가는 길이 고속도로 노선의 상행인지 하행인지(노선이 없거나 두 방향이 한 길이면 모름).</summary>
+        internal static void Aim(Walk w, IEnumerable<Line> lines)
+        {
+            var at = new Dictionary<ushort, Place.Side>();
+            foreach (var p in All)
+                foreach (var s in p.Sides)
+                {
+                    s.Way = 0;
+                    at[s.Node] = s;
+                }
+            foreach (var l in lines)
+            {
+                if (l.Kind != LineKind.Highway) continue;
+                var down = new HashSet<ushort>();
+                var up = new HashSet<ushort>();
+                foreach (var s in l.There.Steps) down.Add(w.Head(s.Seg, s.ToEnd));
+                foreach (var s in l.Back.Steps) up.Add(w.Head(s.Seg, s.ToEnd));
+                foreach (var s in at.Values)
+                    if (s.Way == 0 && down.Contains(s.Node) != up.Contains(s.Node)) s.Way = down.Contains(s.Node) ? Place.Down : Place.Up;
             }
         }
 

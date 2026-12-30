@@ -82,13 +82,14 @@ namespace RoadManager.Roads
             // 차로 자리는 구간 방향 기준이라 거꾸로 가면 옆도 뒤집힘
             bool along = step.ToEnd == ((seg.m_flags & NetSegment.Flags.Invert) == 0);
             float side = left == along ? -1f : 1f;
-            if (!SignTool.Lanes(info, side, out _, out float edge, out _, out _, out _, out _)) return null;
+            if (!SignTool.Lanes(info, side, out _, out _, out _, out _, out _, out _)) return null;
             var right = new Vector3(go.z, 0f, -go.x);
-            float x = (left ? -1f : 1f) * (edge + EdgeGap);
+            var rim = SignTool.End(step.Seg, mid, along ? go : -go, along ? right : -right, side, go);
+            float x = (left ? -1f : 1f) * (rim.Edge + EdgeGap);
             // 고가에서는 허공에 뜨지 않게 난간 자리에
-            if (Mathf.Abs(x) > info.m_halfWidth && SignTool.High(mid.y, mid + right * x)) x = Mathf.Sign(x) * (info.m_halfWidth - 0.15f);
+            if (Mathf.Abs(x) > rim.Half && SignTool.High(mid.y, mid + right * x)) x = Mathf.Sign(x) * (rim.Half - 0.15f);
             var at = mid + right * x;
-            at.y = SignTool.Foot(mid, right, x, info.m_halfWidth);
+            at.y = SignTool.Foot(mid, right, x, rim.Half);
             return new Sign { At = at, Yaw = Mathf.Atan2(go.x, go.z) * Mathf.Rad2Deg };
         }
     }

@@ -67,6 +67,8 @@ namespace RoadManager.Fixtures
                 w.Write(r.Length);
                 foreach (var p in r) { w.Write(p.x); w.Write(p.y); w.Write(p.z); }
             }
+            // 번호를 32비트로 한 번 더: 한도 모드(전체 모드)는 65535 를 넘어 앞의 16비트에서는 잘림. 옛 판은 뒤에 붙은 것을 안 읽음
+            foreach (var s in segs) w.Write((uint)s.Id);
         }
 
         public static Fixture Read(BinaryReader r)
@@ -87,6 +89,8 @@ namespace RoadManager.Fixtures
                     if (float.IsNaN(sum) || float.IsInfinity(sum)) throw new InvalidDataException("시설물 자리가 이상함");
                 }
             }
+            if (r.BaseStream.Length - r.BaseStream.Position >= 4L * segs.Length)
+                for (int i = 0; i < segs.Length; i++) segs[i].Id = (ushort)r.ReadUInt32();
             return f;
         }
 

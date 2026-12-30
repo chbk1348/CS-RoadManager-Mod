@@ -211,7 +211,7 @@ namespace RoadManager.Signs
         {
             var cam = Camera.main;
             if (!Draw.Repaint || cam == null) return;
-            const float Size = 58f;
+            const float Size = 40f;
             var eye = cam.transform.position;
             for (var kind = LineKind.Highway; kind <= LineKind.Local; kind++)
                 foreach (var l in Lines.All)

@@ -26,6 +26,14 @@ namespace RoadManager.Roads
             var raw = LineSave.Pack(new[] { l }, kept, 8, true);
             var got = LineSave.Unpack(raw, back, out int next, out bool off);
             if (got.Length != 1 || next != 8 || !off || got[0].Id != 7 || got[0].Label != l.Label || got[0].Roman != l.Roman || got[0].Posts || got[0].Points.Length != 2 || got[0].Points[1] != l.Points[1] || back[9].Old != "옛길") return "노선 저장하고 읽기";
+            // 판 1(번호 16비트)도 읽음: 이름 하나뿐이라 뒤 글 둘 앞의 번호만 줄이면 됨
+            var old = new List<byte>(raw);
+            int tail = 2 + System.Text.Encoding.UTF8.GetByteCount("옛길") + System.Text.Encoding.UTF8.GetByteCount("E4 北部道");
+            old.RemoveRange(old.Count - tail - 2, 2);
+            old[4] = 1;
+            back.Clear();
+            LineSave.Unpack(old.ToArray(), back, out next, out off);
+            if (back.Count != 1 || back[9].Old != "옛길" || back[9].Now != "E4 北部道") return "판 1 노선 저장 읽기";
             try { LineSave.Unpack(new List<byte>(raw).GetRange(0, raw.Length - 3).ToArray(), back, out next, out off); }
             catch (System.IO.IOException) { return null; }
             return "잘린 노선 저장을 읽음";
@@ -333,6 +341,16 @@ namespace RoadManager.Roads
                     foreach (int i in new[] { no, name, roman })
                         if (i >= d.Length || i >= 0 && Links.Slot(d, i) > 0) return "번호 · 이름 칸 " + k + " " + i;
                 }
+                string Map(PlaceKind k, bool korean, string named, string no = "", string roman = "") => string.Join("|", new Place { Kind = k, Name = named, No = no, Roman = roman }.Label(korean));
+                if (Map(PlaceKind.Jct, false, "오사카분기점") != "Osaka JCT|大阪JCT" || Map(PlaceKind.Ic, true, "가람", "7") != "Garam IC|가람IC" || Map(PlaceKind.Ic, true, "", "7") != "IC 7" || Map(PlaceKind.Jct, true, "") != "JCT" || Map(PlaceKind.Ic, false, "大内IC", "", "Ouchi IC") != "Ouchi IC|大内IC")
+                    return "지도 이름표 " + Map(PlaceKind.Jct, false, "오사카분기점") + " " + Map(PlaceKind.Ic, false, "大内IC", "", "Ouchi IC");
+                var stop = new Place { Kind = PlaceKind.Sa, Name = "오사카" };
+                string Rest(bool korean, byte way) => string.Join("|", stop.Label(korean, way));
+                if (Rest(false, Place.Up) != "오사카 휴게소(상행)|大阪 SA (上り)" || Rest(false, Place.Down) != "오사카 휴게소(하행)|大阪 SA (下り)" || Rest(false, 0) != "오사카 휴게소|大阪 SA" || !Rest(true, Place.Up).EndsWith(" SA|오사카 휴게소(상행)")) return "휴게소 이름표 " + Rest(false, Place.Up) + " " + Rest(true, Place.Up);
+                stop.Sides = new[] { new Place.Side { Way = Place.Up }, new Place.Side { Way = Place.Down }, new Place.Side { Way = Place.Up } };
+                if (stop.Spots != 3 || !stop.Spot(1, out _, out byte second) || second != Place.Down || stop.Spot(2, out _, out _)) return "휴게소 방향마다 하나";
+                stop.Kind = PlaceKind.Ic;
+                if (stop.Spots != 1 || Rest(true, 0).Contains("휴게소")) return "종류를 바꾼 이름표";
                 var called = new Place { Kind = PlaceKind.Jct, Name = "오사카분기점" };
                 if (called.Called(true) != "오사카분기점" || Reading.Japanese(called.Called(false)) != "大阪JCT." || called.Read(false) != "Osaka") return "분기점의 일본어 이름 " + Reading.Japanese(called.Called(false));
                 var sign = Sign.New(Kind.KrGantry);
