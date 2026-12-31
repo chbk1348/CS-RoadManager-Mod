@@ -12,13 +12,12 @@ namespace RoadManager.Signs
     {
         const string IcFlow = "M4 4v16h16M7 15l4-5 3 3 5-7";
 
-        static readonly string[] FlowNames = { "", "원활", "서행", "정체" }, FlowHeads = { "길", "상태", "길이", "속도" };
-        static readonly bool[] flowRight = { false, false, true, true };
-        static readonly float[] flowCols = { 0f, 64f, 64f, 72f };
-        static readonly Rect[] flowCells = new Rect[4];
+        static readonly string[] FlowNames = { "", "원활", "서행", "정체" }, FlowHeads = { "길", "상태", "길이", "속도" }, BusHeads = { "길", "상태", "길이", "속도", "버스" };
+        static readonly bool[] flowRight = { false, false, true, true, true };
+        static readonly float[] flowCols = { 0f, 64f, 64f, 72f }, busCols = { 0f, 64f, 64f, 72f, 56f };
+        static readonly Rect[] flowCells = new Rect[5];
         static readonly List<Vector2> trend = new();
         static readonly string[] trendTicks = new string[4];
-        static readonly List<int> seen = new();
         static string flowPick;
 
         internal static bool OnFlow => Open && pane == Pane.Flow;
@@ -30,21 +29,7 @@ namespace RoadManager.Signs
 
         // ---------------- 지도
 
-        internal static void FlowOverlay(RenderManager.CameraInfo cam)
-        {
-            const int Most = 900, Cased = 250;
-            var all = Flows.Paints;
-            seen.Clear();
-            for (int i = 0; i < all.Count; i++)
-                if (cam.Intersect(all[i].Box)) seen.Add(i);
-            float w = MapStroke.Width(2f, 16f);
-            if (seen.Count <= Cased)
-                foreach (int i in seen) MapStroke.Curve(cam, all[i].Curve, MapStroke.Halo(Pal.MapArea), MapStroke.HaloWidth(w));
-            // 아주 멀리서 다 칠하면 느려지므로 원활은 빼고 막힌 길만
-            for (var f = seen.Count <= Most ? Flow.Good : Flow.Slow; f <= Flow.Jam; f++)
-                foreach (int i in seen)
-                    if (all[i].Flow == f) MapStroke.Curve(cam, all[i].Curve, FlowInk(f), w);
-        }
+        internal static void FlowOverlay(RenderManager.CameraInfo cam) => Layer.Draw(cam, FlowInk(Flow.Good), FlowInk(Flow.Slow), FlowInk(Flow.Jam));
 
         static void FlowLabels()
         {
@@ -166,8 +151,10 @@ namespace RoadManager.Signs
                 Small(w, "지금 막히는 길이 없어요.");
                 return;
             }
-            Table.Cols(new Rect(Pad, fy, w, Ux.LineCaption), flowCols, flowCells);
-            Table.Head(flowCells, FlowHeads, flowRight);
+            bool bus = Transit.On;
+            var cols = bus ? busCols : flowCols;
+            Table.Cols(new Rect(Pad, fy, w, Ux.LineCaption), cols, flowCells);
+            Table.Head(flowCells, bus ? BusHeads : FlowHeads, flowRight);
             fy += Ux.LineCaption + Ux.Step4;
             foreach (var q in Flows.Queues)
             {
@@ -187,11 +174,12 @@ namespace RoadManager.Signs
                     }
                 }
                 if (!Draw.Repaint) continue;
-                Table.Cols(r, flowCols, flowCells);
+                Table.Cols(r, cols, flowCells);
                 Draw.TextFit(flowCells[0], q.Name, Ux.FontBody, Pal.InkTxt, on);
                 State(flowCells[1], q.Flow);
                 Draw.Num(flowCells[2], Far(q.Length), Ux.FontBody, Pal.InkTxt);
                 Draw.Num(flowCells[3], Mathf.RoundToInt(q.Speed) + "km/h", Ux.FontBody, Pal.InkTxt);
+                if (bus) Draw.Num(flowCells[4], q.Buses > 0 ? q.Buses + "개" : "-", Ux.FontBody, q.Buses > 0 ? Pal.InkTxt : Pal.InkSub);
             }
         }
 

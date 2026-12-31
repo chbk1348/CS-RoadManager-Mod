@@ -45,6 +45,15 @@ namespace RoadManager.Traffic
             if (Flows.Judge(0.3f, 0.1f, 0.2f) != Flow.None || Flows.Judge(8f, 0.1f, 0.2f) != Flow.Jam || Flows.Judge(8f, 0.45f, 0.2f) != Flow.Slow || Flows.Judge(0.1f, 0.9f, 0.2f) != Flow.Good || Flows.Judge(0f, 1f, 0.2f) != Flow.None) return "소통 상태";
             // 아주 짧은 구간에 한 대 선 것은 촘촘해 보여도 정체가 아님
             if (Flows.Judge(1f, 0.1f, 0.01f) == Flow.Jam) return "짧은 구간";
+            // 지도 색: 막힌 길 사이의 빈 구간은 이어 칠하고, 한쪽이라도 뚫렸거나 모르면 원활
+            if (Layer.Between(Flow.Jam, Flow.Slow) != Flow.Slow || Layer.Between(Flow.Jam, Flow.Jam) != Flow.Jam || Layer.Between(Flow.Jam, Flow.None) != Flow.Good || Layer.Between(Flow.Good, Flow.Jam) != Flow.Good) return "빈 구간 색";
+            // 북쪽 → 동쪽으로 꺾이는 자리: 두 길에서 같은 쪽(남동)이 나와야 띠가 이어짐
+            var corner = Layer.Right(Vector3.forward, Vector3.right);
+            if ((corner - new Vector3(1f, 0f, -1f).normalized).magnitude > 1e-4f || (corner - Layer.Right(Vector3.right, Vector3.forward)).magnitude > 1e-4f) return "띠 이음";
+            var straight = new ColossalFramework.Math.Bezier3(Vector3.zero, new Vector3(32f, 0f, 0f), new Vector3(64f, 0f, 0f), new Vector3(96f, 0f, 0f));
+            var bent = new ColossalFramework.Math.Bezier3(Vector3.zero, new Vector3(0f, 0f, 30f), new Vector3(20f, 0f, 50f), new Vector3(50f, 0f, 50f));
+            if (Layer.Spans(straight) != 1 || Layer.Spans(bent) < 6) return "띠 토막 " + Layer.Spans(bent);
+            if (Mathf.Abs(Layer.Step(2f) - 2f) > 1e-3f || Layer.Step(5f) != Layer.Step(5.1f) || Mathf.Abs(Layer.Step(16f) / 16f - 1f) > 0.12f) return "띠 굵기 " + Layer.Step(16f);
             // 2 → 4 → 6 은 이어지고 9 는 따로, 7 은 막힌 칸이 아님
             var g = Flows.Group(new List<int> { 6, 2, 9, 4 }, (i, near) =>
             {

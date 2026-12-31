@@ -17,26 +17,47 @@ namespace RoadManager.Signs
     /// </summary>
     internal static partial class Editor
     {
-        enum Pane { Guide, Highway, Ahead, Miles, List, Lines, Set, Flow, Led, Fixture, Places, Stop }
+        /// <summary>메뉴 칸. 앞 넷은 Kind 의 차례와 같음. Miles · Led · Gate 는 국도 쪽, FastMiles · FastLed · Set 은 고속도로 쪽.</summary>
+        enum Pane { Guide, Highway, Ahead, Miles, List, Lines, Set, Flow, Led, Fixture, Places, Rest, Toll, Gate, FastMiles, FastLed, Fork }
 
         const float MenuW = 232f, Pad = Ux.Step16, Gap = Ux.Step8, FieldH = Ux.BtnSmallH;
         const string Focus = "rmSign";
         const string IcStop = "M7 3v7M5 3v5h4V3M7 10v11M16 21v-8M16 3c-2 0-3 2-3 5s1 5 3 5 3-2 3-5-1-5-3-5z";
+        const string IcFork = "M12 21v-8M12 13L5 6M5 10V6h4M12 13l7-7M15 6h4v4", IcToll = "M4 21V8h5v13M2 21h9M9 11h12M13 11v3M17 11v3M4 8l2.5-3L9 8";
         const string IcSign = "M12 21V4M5 6h11l3 3-3 3H5zM8 21h8", IcGantry = "M4 21V4h16v17M4 7h16M7 7v6h4V7M13 7v6h4V7", IcAhead = "M9 21V3M6 6l3-3 3 3M9 16l8-8M12 8h5v5", IcMiles = "M4 5h16v12H4zM8 9h3M15 9h1M8 13h3M15 13h1M12 17v4", IcList = "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", IcDel = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", IcMove = "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3";
 
         static readonly string[] Countries = { "한국", "일본" }, Colors = { "교외 녹색", "시내 파랑" }, KrRoutes = { "없음", "국도", "고속" }, JpRoutes = { "없음", "국도", "지방도" }, Marks = { "안 적음", "적음" }, Sides = { "없음", "동 E", "서 W", "남 S", "북 N" };
-        static readonly string[] KrRouteKeys = { "", "n", "e" }, JpRouteKeys = { "", "n", "p" }, PaneNames = { "국도 안내판", "고속도로 안내판", "출구 예고", "이정표", "놓은 안내판", "노선", "한 벌 세우기", "교통 상황판", "전광판", "시설물", "분기점 · 나들목", "휴게소 · 요금소" }, Turns = { "왼쪽", "오른쪽" }, TurnKeys = { "l", "r" }, Poles = { "문형", "기둥 한쪽", "기둥 양쪽" }, Shapes = { "출구 화살표", "분기점 Y형" }, SmallNames = { "나가는 곳", "고속도로 입구", "진입부" }, Stops = { "휴게소", "요금소" }, KrShops = { "식사 · 주유 · 정비", "식사 · 주유 · 숙박 · 정비", "식사 · 주유", "식사", "소풍(나무와 탁자)" }, KrShopKeys = { "fgr", "fgsr", "fg", "f", "t" }, JpShops = { "주유 · 식사 · 정비", "주유 · 식사", "식사", "커피", "주차만" }, JpShopKeys = { "gfr", "gf", "f", "c", "" }, SideKeys = { "", "동E", "서W", "남S", "북N" };
+        static readonly string[] KrRouteKeys = { "", "n", "e" }, JpRouteKeys = { "", "n", "p" }, PaneNames = { "방향 안내판", "출구 · 분기점 안내판", "출구 예고", "이정표", "놓은 안내판", "노선", "출구 안내판 세트", "교통 상황판", "전광판", "시설물", "분기점 · 나들목", "휴게소 예고", "요금소 예고", "입구 안내판 세트", "이정표", "전광판", "분기점 예고" }, Turns = { "왼쪽", "오른쪽" }, TurnKeys = { "l", "r" }, Grounds = { "길에 맞춤", "자유" }, Poles = { "문형", "기둥 한쪽", "기둥 양쪽" }, Shapes = { "출구 화살표", "분기점 Y형" }, SmallNames = { "나가는 곳", "고속도로 입구", "진입부" }, KrShops = { "식사 · 주유 · 정비", "식사 · 주유 · 숙박 · 정비", "식사 · 주유", "식사", "소풍(나무와 탁자)" }, KrShopKeys = { "fgr", "fgsr", "fg", "f", "t" }, JpShops = { "주유 · 식사 · 정비", "주유 · 식사", "식사", "커피", "주차만" }, JpShopKeys = { "gfr", "gf", "f", "c", "" }, SideKeys = { "", "동E", "서W", "남S", "북N" };
 
         static SignTool tool;
         static Pane pane;
-        static bool japan, uiHidden;
+        static bool japan, uiHidden, loose = true;
         static Rect menu, panel;
-        static readonly Sign[] drafts = new Sign[8];
+        /// <summary>대어 보는 안내판: Kind 의 앞 여덟과 한국 분기점 예고(Y형).</summary>
+        static readonly Sign[] drafts = new Sign[9];
+
+        static int DraftAt => pane switch
+        {
+            Pane.Fork => japan ? (int)Kind.JpAhead : 8,
+            Pane.Ahead => (int)Kind.KrAhead, // 일본형 예고는 분기점 예고 하나
+            Pane.FastMiles => (int)Pane.Miles * 2 + (japan ? 1 : 0),
+            _ => (int)pane * 2 + (japan ? 1 : 0),
+        };
+
+        /// <summary>길 끝선에 맞추지 않고 누른 자리에 그대로 놓음.</summary>
+        public static bool Loose => loose;
+
         /// <summary>대어 보는 휴게소 · 요금소 예고(한국 · 일본씩).</summary>
         static readonly Sign[] stops = new Sign[4];
-        static bool toll;
 
-        static Sign StopDraft => stops[(toll ? 2 : 0) + (japan ? 1 : 0)] ??= Sign.New(Kind.KrRest + (toll ? 2 : 0) + (japan ? 1 : 0));
+        static Sign StopDraft
+        {
+            get
+            {
+                int at = (pane == Pane.Toll ? 2 : 0) + (japan ? 1 : 0);
+                return stops[at] ??= Sign.New(Kind.KrRest + at);
+            }
+        }
 
         /// <summary>목록이나 지도에서 고른 것 · 옮기는 중인 것(놓을 때까지 제자리에 둠).</summary>
         public static Sign Picked, Moving;
@@ -53,7 +74,7 @@ namespace RoadManager.Signs
 
         public static bool Open => tool != null && ToolsModifierControl.toolController != null && ToolsModifierControl.toolController.CurrentTool == tool;
 
-        static Sign Current => pane is Pane.Lines or Pane.Flow or Pane.Fixture or Pane.Places ? null : pane == Pane.Set ? SetForm : pane == Pane.Led && Moving == null ? LedDraft : pane == Pane.Stop && Moving == null ? StopDraft : Moving != null ? tool.Draft : pane == Pane.List ? Picked : drafts[(int)pane * 2 + (japan ? 1 : 0)];
+        static Sign Current => pane is Pane.Lines or Pane.Flow or Pane.Fixture or Pane.Places ? null : pane is Pane.Set or Pane.Gate ? SetForm : Moving != null ? tool.Draft : pane == Pane.List ? Picked : pane is Pane.Led or Pane.FastLed ? LedDraft : pane is Pane.Rest or Pane.Toll ? StopDraft : drafts[DraftAt];
 
         public static void Toggle()
         {
@@ -64,7 +85,7 @@ namespace RoadManager.Signs
             }
             var tc = ToolsModifierControl.toolController;
             if (tc == null) return;
-            for (int i = 0; i < drafts.Length; i++) drafts[i] ??= Sign.New((Kind)i);
+            for (int i = 0; i < drafts.Length; i++) drafts[i] ??= Sign.New(i < 8 ? (Kind)i : Kind.KrFork);
             if (tool == null) tool = tc.gameObject.GetComponent<SignTool>() ?? tc.gameObject.AddComponent<SignTool>();
             tc.CurrentTool = tool;
             Lift();
@@ -139,13 +160,14 @@ namespace RoadManager.Signs
             if (p != Pane.List) Picked = null;
             tool.Placed = false;
             tool.Row = -1;
-            tool.Draft = p is Pane.List or Pane.Set or Pane.Flow or Pane.Fixture or Pane.Places ? null : Current;
+            tool.Draft = p is Pane.List or Pane.Set or Pane.Gate or Pane.Flow or Pane.Fixture or Pane.Places ? null : Current;
             changedAt = 0f;
         }
 
-        /// <summary>오른쪽 클릭 · Esc: 목적지 찍기 그만두기 → 옮기기 그만두기 → 고른 것 풀기 → 도구 닫기.</summary>
+        /// <summary>오른쪽 클릭 · Esc: 끌던 것 되돌리기 → 목적지 찍기 그만두기 → 옮기기 그만두기 → 고른 것 풀기 → 도구 닫기.</summary>
         public static void Back()
         {
+            if (DropGrip()) return;
             if (GUIUtility.keyboardControl != 0) GUIUtility.keyboardControl = 0;
             else if (tool.Row >= 0) tool.Row = -1;
             else if (Moving != null) EndMove();
@@ -233,6 +255,7 @@ namespace RoadManager.Signs
             Talk.Tick();
             Leds.Tick();
             if (open && pane == Pane.Flow) Flows.Tick();
+            else Layer.Free();
             GameUi(open);
             InputBlocker.Begin("RoadManager");
             if (open && !UIView.HasModalInput())
@@ -308,6 +331,7 @@ namespace RoadManager.Signs
             if (OnPlaces || tool.Row >= 0) PlaceLabels();
             else if (Setting.Current.PlaceMarks) PlaceMarks();
             LedLabel();
+            DialPaint();
             if (OnFixture) FixtureLabel();
             Spots();
             Menu();
@@ -336,13 +360,20 @@ namespace RoadManager.Signs
             Item(ref y, Pane.Places, IcPlace, Placed().ToString());
             Item(ref y, Pane.Fixture, IcFixture, FixtureSave.All.Length.ToString());
             Head(ref y, "안내판");
-            Item(ref y, Pane.Guide, IcSign, null);
-            Item(ref y, Pane.Highway, IcGantry, null);
-            Item(ref y, Pane.Ahead, IcAhead, null);
-            Item(ref y, Pane.Miles, IcMiles, null);
-            Item(ref y, Pane.Stop, IcStop, null);
-            Item(ref y, Pane.Set, IcSet, null);
-            Item(ref y, Pane.Led, IcLed, null);
+            Road(ref y, "국도(지방도)");
+            Item(ref y, Pane.Guide, IcSign, null, Ux.Step16);
+            Item(ref y, Pane.Miles, IcMiles, null, Ux.Step16);
+            Item(ref y, Pane.Led, IcLed, null, Ux.Step16);
+            Item(ref y, Pane.Gate, IcSet, null, Ux.Step16);
+            Road(ref y, "고속도로");
+            Item(ref y, Pane.FastMiles, IcMiles, null, Ux.Step16);
+            Item(ref y, Pane.Ahead, IcAhead, null, Ux.Step16);
+            Item(ref y, Pane.Fork, IcFork, null, Ux.Step16);
+            Item(ref y, Pane.Highway, IcGantry, null, Ux.Step16);
+            Item(ref y, Pane.Rest, IcStop, null, Ux.Step16);
+            Item(ref y, Pane.Toll, IcToll, null, Ux.Step16);
+            Item(ref y, Pane.FastLed, IcLed, null, Ux.Step16);
+            Item(ref y, Pane.Set, IcSet, null, Ux.Step16);
             Head(ref y, "교통");
             Item(ref y, Pane.Flow, IcFlow, null);
             Head(ref y, "관리");
@@ -356,9 +387,16 @@ namespace RoadManager.Signs
             y += Ux.LineCaption + Ux.Step4;
         }
 
-        static void Item(ref float y, Pane p, string icon, string value)
+        /// <summary>안내판을 나누는 길 종류: 아래 칸들의 윗자리라 누르지 않음.</summary>
+        static void Road(ref float y, string text)
         {
-            var r = new Rect(Ux.Step12, y, MenuW - Ux.Step24, Ux.BtnSmallH);
+            if (Draw.Repaint) Draw.TextFit(new Rect(Ux.Step24, y, MenuW - Ux.Step24 * 2f, Ux.BtnSmallH), text, Ux.FontBody, Pal.InkTxt, true);
+            y += Ux.BtnSmallH;
+        }
+
+        static void Item(ref float y, Pane p, string icon, string value, float indent = 0f)
+        {
+            var r = new Rect(Ux.Step12 + indent, y, MenuW - Ux.Step24 - indent, Ux.BtnSmallH);
             y += r.height;
             bool on = pane == p;
             if (Draw.Repaint)
@@ -367,7 +405,7 @@ namespace RoadManager.Signs
                 else if (Draw.Hover(r)) Draw.Round(r, Pal.GroundRaised, Ux.RadiusCtrl);
                 Color ink = on ? Look.PastelInk : Pal.InkTxt;
                 Draw.Icon(icon, new Rect(r.x + Ux.NavPadX, Mathf.Round(r.center.y - Ux.IconM * 0.5f), Ux.IconM, Ux.IconM), ink, 24f, 1.5f);
-                Draw.TextFit(new Rect(r.x + Ux.NavPadX + Ux.IconM + Ux.IconTextGap, r.y, r.width - Ux.Step64, r.height), PaneNames[(int)p], Ux.FontBody, ink, on);
+                Draw.TextFit(new Rect(r.x + Ux.NavPadX + Ux.IconM + Ux.IconTextGap, r.y, r.width - (value != null ? Ux.Step64 : Ux.NavPadX * 2f + Ux.IconM + Ux.IconTextGap), r.height), PaneNames[(int)p], Ux.FontBody, ink, on);
                 if (value != null) Draw.Num(new Rect(r.xMax - Ux.NavPadX - Ux.Step40, r.y, Ux.Step40, r.height), value, Ux.FontCaption, on ? Look.PastelInk : Pal.InkSub);
             }
             if (Draw.Button(r) && !on) Show(p);
@@ -382,7 +420,8 @@ namespace RoadManager.Signs
         {
             bool inner = pane == Pane.List ? Picked != null : OnLines ? line != null : OnPlaces ? place != null : OnFixture && fixPick != null;
             float w = OnLines || OnFixture || OnPlaces ? LineW : pane == Pane.List && Picked == null ? 296f : 460f, headH = Pad + Ux.LineTitle + Ux.Step4;
-            string title = !inner ? PaneNames[(int)pane] : OnPlaces ? "고치기" : OnFixture ? FixNames[(int)fixPick.Kind] + " 고치기" : !OnLines ? "안내판 고치기" : editing != null ? "노선 고치기" : "노선 긋기";
+            string road = pane is Pane.Miles or Pane.Led ? "국도 " : pane is Pane.FastMiles or Pane.FastLed ? "고속도로 " : "";
+            string title = !inner ? road + PaneNames[(int)pane] : OnPlaces ? "고치기" : OnFixture ? FixNames[(int)fixPick.Kind] + " 고치기" : !OnLines ? "안내판 고치기" : editing != null ? "노선 고치기" : "노선 긋기";
             float h = Mathf.Min(bodyH, Draw.Height - Pad * 2f - headH);
             panel = new Rect(MenuW + Pad, Pad, w, headH + h);
             if (Draw.Repaint)
@@ -430,8 +469,10 @@ namespace RoadManager.Signs
             if (s == null) return;
             bool gantry = Faces.Gantry(s.Kind), exit = Faces.Exit(s.Kind), pole = Faces.Pole(s.Kind), twin = Faces.Twin(s.Kind);
             bool led = Faces.Led(s.Kind);
-            Note(w, led && pane != Pane.List ? "고속도로는 문형, 다른 길은 기둥에 달려요." : tool.Row >= 0 ? "지도에서 목적지 길을 누르세요. 분기점 · 나들목을 누르면 이름도 들어가요." : Faces.Miles(s.Kind) ? "목적지를 찍으면 도로를 따라 거리를 재요." : pane == Pane.List ? "고치면 길 위의 판이 바로 바뀌어요." : Faces.Rest(s.Kind) ? "고속도로 가장자리를 누르면 앞쪽 휴게소까지 거리를 재요." : Faces.Stop(s.Kind) ? "길가를 누르면 앞쪽 요금소까지 거리를 재요." : twin ? "고속도로가 갈라지는 곳을 누르면 갈라지는 끝에 서요." : exit || pole ? "고속도로 가장자리를 누르면 서요." : gantry ? "길을 누르면 문형이 양쪽 가장자리에 서요." : "길가를 누르면 길 가장자리에 붙어요. 빈 칸은 그리지 않아요.");
-            if (pane != Pane.List)
+            bool placing = pane != Pane.List || Moving != null;
+            Note(w, loose && placing && tool.Row < 0 ? "누른 자리에 그대로 서요. 놓은 뒤 누르면 끌거나 돌릴 수 있어요." : led && pane != Pane.List ? gantry ? "고속도로를 누르면 문형에 달려요." : "길가를 누르면 기둥에 달려요." : tool.Row >= 0 ? "지도에서 목적지 길을 누르세요. 분기점 · 나들목을 누르면 이름도 들어가요." : Faces.Miles(s.Kind) ? "목적지를 찍으면 도로를 따라 거리를 재요." : pane == Pane.List ? "고치면 길 위의 판이 바로 바뀌어요." : Faces.Rest(s.Kind) ? "고속도로 가장자리를 누르면 앞쪽 휴게소까지 거리를 재요." : Faces.Stop(s.Kind) ? "길가를 누르면 앞쪽 요금소까지 거리를 재요." : twin ? "고속도로가 갈라지는 곳을 누르면 갈라지는 끝에 서요." : exit || pole ? "고속도로 가장자리를 누르면 서요." : gantry ? "길을 누르면 문형이 양쪽 가장자리에 서요." : "길가를 누르면 길 가장자리에 붙어요. 빈 칸은 그리지 않아요.");
+            if (pane == Pane.Ahead) Small(w, "한국형만 있어요. 일본형 예고는 분기점 예고에 있어요.");
+            else if (pane != Pane.List)
             {
                 Segmented.In(new Rect(Pad, fy, w, FieldH), Countries, japan ? 1 : 0, out int c, true);
                 if (c >= 0 && c == 1 != japan)
@@ -439,17 +480,17 @@ namespace RoadManager.Signs
                     japan = c == 1;
                     Show(pane);
                 }
-                if (pane == Pane.Stop)
-                {
-                    fy += FieldH + Gap;
-                    Segmented.In(new Rect(Pad, fy, w, FieldH), Stops, toll ? 1 : 0, out int k, true);
-                    if (k >= 0 && k == 1 != toll)
-                    {
-                        toll = k == 1;
-                        Show(pane);
-                    }
-                }
                 fy += FieldH + Ux.Step16;
+            }
+            if (placing)
+            {
+                Segmented.In(Labelled("놓는 곳", w), Grounds, loose ? 1 : 0, out int g, true);
+                if (g >= 0 && g == 1 != loose)
+                {
+                    loose = g == 1;
+                    tool.Placed = false;
+                }
+                fy += Gap;
             }
             if (led) LedBody(s, w);
             else Signed(s, w, gantry || pole || twin, exit);
@@ -457,48 +498,6 @@ namespace RoadManager.Signs
             Line(w);
             if (Moving == null) Adjust(s, w);
             Kept(s, w);
-        }
-
-        /// <summary>놓은 판을 돌리고 조금씩 옮김. 끌어서 크게, 단추로 한 칸씩.</summary>
-        static void Adjust(Sign s, float w)
-        {
-            Vector3 was = s.Shift, from = s.Spot;
-            s.Turn = Nudge(w, "회전", s.Turn, 180f, 1f, "왼쪽 ", "오른쪽 ", "도");
-            s.Shift.x = Nudge(w, "옆으로", was.x, 15f, 0.1f, "왼쪽 ", "오른쪽 ", "m");
-            s.Shift.z = Nudge(w, "앞뒤로", was.z, 15f, 0.1f, "뒤 ", "앞 ", "m");
-            s.Shift.y = Nudge(w, "높이", was.y, 5f, 0.1f, "-", "+", "m");
-            // 기둥 하나로 땅에 선 것은 옮긴 자리의 땅 높이를 따라감
-            if ((s.Shift.x != was.x || s.Shift.z != was.z) && !Faces.Gantry(s.Kind) && s.ShelfL + s.ShelfR <= 0f)
-            {
-                var land = Singleton<TerrainManager>.instance;
-                if (!SignTool.High(from.y, from)) s.Shift.y = Mathf.Clamp(s.Shift.y + land.SampleDetailHeight(s.Spot) - land.SampleDetailHeight(from), -5f, 5f);
-            }
-            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "처음 자리로", Tone.Neutral, default, default, enabled: s.Turn != 0f || s.Shift != Vector3.zero))
-            {
-                s.Turn = 0f;
-                s.Shift = Vector3.zero;
-            }
-            fy += Ux.BtnH + Gap;
-            Line(w);
-        }
-
-        static float Nudge(float w, string label, float value, float most, float step, string less, string more, string unit)
-        {
-            const float LabelW = 64f, ValueW = 88f, B = Ux.StepperBtn;
-            var r = new Rect(Pad, fy, w, FieldH);
-            fy += FieldH + Gap;
-            float right = r.xMax - B * 2f - Ux.StepperGap * 2f, mid = Mathf.Round(r.center.y);
-            float shown = Mathf.Round(value / step) * step;
-            if (Draw.Repaint)
-            {
-                Draw.Text(new Rect(r.x, r.y, LabelW, r.height), label, Ux.FontBody, Pal.InkTxt);
-                string number = Mathf.Abs(shown).ToString(step < 1f ? "0.0" : "0", System.Globalization.CultureInfo.InvariantCulture) + unit;
-                Draw.Text(new Rect(right - ValueW, r.y, ValueW, r.height), Mathf.Abs(shown) < step * 0.5f ? "0" + unit : (shown < 0f ? less : more) + number, Ux.FontBody, Pal.InkSub, false, TextAnchor.MiddleRight);
-            }
-            float to = Slider.In(new Rect(r.x + LabelW, mid - Ux.SliderH * 0.5f, right - ValueW - r.x - LabelW - Gap, Ux.SliderH), value, -most, most, step, out _);
-            if (IconButton.Paint(new Rect(r.xMax - B * 2f - Ux.StepperGap, mid - B * 0.5f, B, B), Icons.Minus, null, Tone.Neutral, Ux.IconS, value > -most)) to = Mathf.Max(-most, shown - step);
-            if (IconButton.Paint(new Rect(r.xMax - B, mid - B * 0.5f, B, B), Icons.Plus, null, Tone.Neutral, Ux.IconS, value < most)) to = Mathf.Min(most, shown + step);
-            return to;
         }
 
         /// <summary>글을 적는 안내판의 칸들.</summary>
@@ -521,7 +520,8 @@ namespace RoadManager.Signs
                 }
                 if (Faces.Pole(s.Kind)) Small(w, "한쪽에는 갈라지는 쪽 판과 이름판만 달려요. 곧은 쪽 글은 문형에서 보여요.");
             }
-            if (exit && Faces.Korean(s.Kind))
+            // 새로 놓을 때는 메뉴에서 고름
+            if (exit && pane == Pane.List && Faces.Korean(s.Kind))
             {
                 bool fork = s.Kind == Kind.KrFork;
                 Segmented.In(Labelled("모양", w), Shapes, fork ? 1 : 0, out int k, true);
@@ -530,7 +530,7 @@ namespace RoadManager.Signs
                     var made = s.Reshaped();
                     Numbers.Fill(made, false, false);
                     GUIUtility.keyboardControl = 0; // 칸이 달라져 치던 글이 엉뚱한 칸에 들어가지 않게
-                    if (pane == Pane.List && Moving == null)
+                    if (Moving == null)
                     {
                         Replace(s, made);
                         return;
@@ -560,6 +560,8 @@ namespace RoadManager.Signs
                     if (!tool.Placed) Toast.Show("길을 가리키면 노선과 이름이 채워져요", ToastKind.Info);
                 }
                 fy += Ux.BtnH + Gap;
+                for (int i = 0; i < 4 && (pane == Pane.List || tool.Placed); i++)
+                    if (Numbers.Gap(s, i) is { } gap) Small(w, gap);
             }
             if (gore && !Faces.Twin(s.Kind))
             {
@@ -642,7 +644,9 @@ namespace RoadManager.Signs
                 var at = mid + Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.right * (s.Left ? -half : half);
                 if (Faces.Twin(s.Kind) && Bundle.Before(s, ref seg, out var edge)) at = edge;
                 Moving = s; // 바꾸는 자신과는 겹쳐도 됨
-                why = tool.Snap(made, at, seg);
+                // 손으로 옮긴 것은 그 자리에 둠. 문형과 기둥은 서는 기준이 달라 길에 다시 맞춤
+                bool stay = s.Shift != Vector3.zero && s.ShelfL + s.ShelfR <= 0f && Faces.Gantry(s.Kind) == Faces.Gantry(kind);
+                why = stay ? tool.Loose(made, s.Spot, seg) : tool.Snap(made, at, seg);
                 Moving = null;
             }
             if (why != null)
@@ -982,7 +986,7 @@ namespace RoadManager.Signs
             {
                 var s = all[i];
                 listText[i * 2] = s.Title;
-                listText[i * 2 + 1] = (Faces.Korean(s.Kind) ? "한국 " : "일본 ") + (Faces.Led(s.Kind) ? "전광판" : Faces.Stand(s.Kind) > 0 ? PaneNames[(int)Pane.Highway] : Faces.Stop(s.Kind) ? Faces.Rest(s.Kind) ? "휴게소 예고" : "요금소 예고" : Faces.Exit(s.Kind) ? PaneNames[(int)Pane.Ahead] : s.Kind >= Kind.KrOut ? SmallNames[s.Kind - Kind.KrOut] : PaneNames[(int)s.Kind / 2]) + (s.Set != 0 ? " · 한 벌" : "");
+                listText[i * 2 + 1] = (Faces.Korean(s.Kind) ? "한국 " : "일본 ") + (Faces.Led(s.Kind) ? "전광판" : Faces.Stand(s.Kind) > 0 ? PaneNames[(int)Pane.Highway] : Faces.Stop(s.Kind) ? PaneNames[(int)(Faces.Rest(s.Kind) ? Pane.Rest : Pane.Toll)] : Faces.Exit(s.Kind) ? PaneNames[(int)(s.Kind == Kind.KrAhead ? Pane.Ahead : Pane.Fork)] : s.Kind >= Kind.KrOut ? SmallNames[s.Kind - Kind.KrOut] : PaneNames[(int)s.Kind / 2]) + (s.Set != 0 ? " · 세트" : "");
             }
         }
 
@@ -1076,7 +1080,7 @@ namespace RoadManager.Signs
                 return;
             }
             if (s.Bad) return;
-            if (s.Model != null && !s.Model.Fits(s))
+            if (s.Model != null && s != Editor.Held && !s.Model.Fits(s)) // 끄는 동안 고가 받침 길이가 달라질 때마다 새로 만들지 않게
             {
                 Free(s);
             }

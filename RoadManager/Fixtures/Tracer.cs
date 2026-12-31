@@ -21,6 +21,8 @@ namespace RoadManager.Fixtures
         const float Clear = 1f;
         /// <summary>상행 · 하행으로 볼 만큼 나란한 두 길의 가운데 사이(m). 분리대는 맞은편 길에 이만큼 걸쳐도 됨(맞붙은 고속도로).</summary>
         const float Abreast = 45f, Lap = 1f;
+        /// <summary>정류장 앞뒤로 비우는 길이(버스 한 대가 서서 문을 다 열 만큼).</summary>
+        internal const float Bay = 10f;
 
         readonly Route route;
         readonly ushort seg;
@@ -121,8 +123,12 @@ namespace RoadManager.Fixtures
             var runs = new List<List<Vector3>>();
             List<Vector3> run = null;
             var near = new List<ushort>();
+            var stops = new List<Vector3>();
             for (int i = 0; i < path.Count; i++)
             {
+                stops.Clear();
+                // 구간 끝에 있는 정류장은 옆 구간까지 비움
+                for (int k = Mathf.Max(0, i - 1); !median && k <= Mathf.Min(path.Count - 1, i + 1); k++) Stops(stops, path[k].Seg);
                 ushort id = path[i].Seg;
                 bool toEnd = path[i].ToEnd;
                 var info = b[id].Info;
@@ -147,6 +153,7 @@ namespace RoadManager.Fixtures
                     var p = mid + right * off;
                     p.y = SignTool.Foot(mid, right, off, info.m_halfWidth);
                     if (ok) ok = !Covered(near, twin, p, median ? -Lap : Clear);
+                    if (ok && stops.Count > 0) ok = !Stopped(stops, mid, go, right, Right ? 1f : -1f);
                     // 꺾인 곳 안쪽에서 뒤로 물러나는 점은 뺌
                     if (ok && run != null && run.Count > 0 && Vector3.Dot(p - run[run.Count - 1], go) < 0.2f) continue;
                     if (!ok) { run = null; continue; }
@@ -155,6 +162,30 @@ namespace RoadManager.Fixtures
                 }
             }
             return runs;
+        }
+
+        /// <summary>이 구간의 버스 정류장들(전차 정류장도).</summary>
+        static void Stops(List<Vector3> into, ushort seg)
+        {
+            var net = Singleton<NetManager>.instance;
+            uint lane = net.m_segments.m_buffer[seg].m_lanes;
+            for (int i = 0; lane != 0 && i < 64; i++, lane = net.m_lanes.m_buffer[lane].m_nextLane)
+            {
+                int guard = 0;
+                for (ushort n = net.m_lanes.m_buffer[lane].m_nodes; n != 0 && guard++ < 256; n = net.m_nodes.m_buffer[n].m_nextLaneNode)
+                    if (net.m_nodes.m_buffer[n].m_transportLine != 0) into.Add(net.m_nodes.m_buffer[n].m_position);
+            }
+        }
+
+        /// <summary>이 자리의 side 쪽 길가가 정류장 앞임.</summary>
+        internal static bool Stopped(List<Vector3> stops, Vector3 mid, Vector3 go, Vector3 right, float side)
+        {
+            foreach (var s in stops)
+            {
+                var d = s - mid;
+                if (Mathf.Abs(d.y) < 4f && Mathf.Abs(Vector3.Dot(d, go)) < Bay && Vector3.Dot(d, right) * side > 0f && Vector3.Dot(d, right) * side < 40f) return true;
+            }
+            return false;
         }
 
         /// <summary>왕복 도로에서 두 방향 차로 묶음 사이의 가운데(차로 자리 기준).</summary>

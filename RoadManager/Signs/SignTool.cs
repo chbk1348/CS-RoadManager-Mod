@@ -55,16 +55,28 @@ namespace RoadManager.Signs
 
         void Tick()
         {
-            if (InputBlocker.BlocksMap(m_toolController.IsInsideUI) || GUIUtility.hotControl != 0 || CSModernUX.Draw.Holding) return;
             var cam = Camera.main;
             if (cam == null) return;
+            // 끄는 동안에는 창 위로 지나가도 이어짐
+            if (Editor.Drag(cam)) return;
+            if (InputBlocker.BlocksMap(m_toolController.IsInsideUI) || GUIUtility.hotControl != 0 || CSModernUX.Draw.Holding)
+            {
+                Editor.OffDial();
+                return;
+            }
+            if (Editor.OnDial(cam))
+            {
+                Hover = null;
+                if (Input.GetMouseButtonDown(1)) Editor.Back();
+                return;
+            }
             var ray = cam.ScreenPointToRay(Input.mousePosition);
             Hover = Row < 0 && Editor.Moving == null && !Editor.OnLines && !Editor.OnFixture && !Editor.OnPlaces ? Under(ray) : null;
             if (Hover != null)
             {
-                // 놓은 판 위에서는 대어 보던 것을 숨기고, 누르면 그 판을 고침
+                // 놓은 판 위에서는 대어 보던 것을 숨기고, 누르면 그 판을 고침(누른 채 끌면 옮김)
                 Placed = false;
-                if (Input.GetMouseButtonDown(0)) Editor.Pick(Hover);
+                if (Input.GetMouseButtonDown(0)) Editor.Press(cam, Hover);
                 else if (Input.GetMouseButtonDown(1)) Editor.Back();
                 return;
             }
@@ -99,11 +111,20 @@ namespace RoadManager.Signs
                     if (Faces.Gantry(s.Kind)) d = Mathf.Min(Flat(Post(s, false), hit.m_hitPos), Flat(Post(s, true), hit.m_hitPos));
                     if (d < best) { best = d; Hover = s; }
                 }
-                if (Hover != null && Input.GetMouseButtonDown(0)) Editor.Pick(Hover);
+                if (Hover != null && Input.GetMouseButtonDown(0)) Editor.Press(cam, Hover);
             }
             else
             {
-                Why = on == 0 ? "길에서 멀어요" : Snap(Draft, hit.m_hitPos, on);
+                if (Editor.Loose)
+                {
+                    if (on == 0) on = Nearest(hit.m_hitPos, Editor.Farthest);
+                    Why = on == 0 ? TooFar : Loose(Draft, hit.m_hitPos, on);
+                }
+                else
+                {
+                    Draft.Shift = Vector3.zero;
+                    Why = on == 0 ? "길에서 멀어요" : Snap(Draft, hit.m_hitPos, on);
+                }
                 if (Why == null && Roads.Numbers.Follow(Draft, on)) Editor.Refilled(Draft);
                 if (on != 0) Placed = true;
                 if (Input.GetMouseButtonDown(0) && Placed)
@@ -185,17 +206,20 @@ namespace RoadManager.Signs
                 }
         }
 
-        internal static ushort Nearest(Vector3 p)
+        /// <summary>둘레의 가장 가까운 길. 평소보다 멀리 찾을 때는 높이 차이도 거리로 셈함(고가와 그 아래 길).</summary>
+        internal static ushort Nearest(Vector3 p, float near = Near)
         {
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
             ushort best = 0;
-            float min = Near;
+            float min = near;
             Around(p);
             foreach (ushort id in around)
             {
                 var q = b[id].GetClosestPosition(p);
-                float d = Flat(q, p) - b[id].Info.m_halfWidth;
-                if (Mathf.Abs(q.y - p.y) > 8f || d >= min || Route.Ways(id) == 0) continue;
+                float d = Flat(q, p) - b[id].Info.m_halfWidth, rise = Mathf.Abs(q.y - p.y);
+                if (near > Near) d += rise;
+                else if (rise > 8f) continue;
+                if (d >= min || Route.Ways(id) == 0) continue;
                 min = d;
                 best = id;
             }
@@ -330,13 +354,38 @@ namespace RoadManager.Signs
             return min;
         }
 
-        /// <summary>안내판을 이 도로의 끝선에 맞춤. 놓을 수 없으면 까닭을 돌려줌.</summary>
-        internal string Snap(Sign s, Vector3 hit, ushort id)
+        const string TooFar = "길에서 60m 안에만 놓을 수 있어요";
+
+        /// <summary>
+        /// 누른 자리에 그대로 세움: 방향 · 판 폭 · 앞길 거리는 가까운 길(id)에서 받고, 그 길에 맞춘 자리에서 떨어진 만큼을 Sign.Shift 에 둠.
+        /// 길 종류는 가리지 않음. 놓을 수 없으면 까닭을 돌려줌.
+        /// </summary>
+        internal string Loose(Sign s, Vector3 at, ushort id)
+        {
+            s.Shift = Vector3.zero;
+            string why = Snap(s, at, id, true);
+            if (why != null) return why;
+            s.Shift = Editor.Moved(s.At, s.Yaw, at, at.y - s.At.y);
+            if (Flat(s.Spot, at) > 0.5f || Mathf.Abs(s.Shift.y) > Editor.Tallest) return TooFar;
+            s.ShelfL = s.ShelfR = s.FootL = s.FootR = 0f;
+            if (Faces.Gantry(s.Kind))
+            {
+                // 두 기둥이 저마다 제자리 땅을 딛게(다리 위면 누른 높이 그대로)
+                float Stand(Vector3 p) => High(at.y, p) ? 0f : Singleton<TerrainManager>.instance.SampleDetailHeight(p) - at.y;
+                s.FootL = Stand(Post(s, false));
+                s.FootR = Stand(Post(s, true));
+            }
+            return Crowded(s, false, 1f);
+        }
+
+        /// <summary>안내판을 이 도로의 끝선에 맞춤. 놓을 수 없으면 까닭을 돌려줌. loose = 맞는 길인지 · 겹치는지는 안 봄.</summary>
+        internal string Snap(Sign s, Vector3 hit, ushort id, bool loose = false)
         {
             ref var seg = ref Singleton<NetManager>.instance.m_segments.m_buffer[id];
             var info = seg.Info;
             if (info == null || info.m_netAI is not RoadBaseAI ai || info.m_lanes == null) return "도로에만 놓을 수 있어요";
-            if (Faces.Led(s.Kind)) s.Kind = Faces.Led(Faces.Korean(s.Kind), ai.m_highwayRules);
+            // 문형 전광판을 다른 길로 옮기면 기둥에, 고속도로로 돌아오면 다시 문형에
+            if (Faces.Led(s.Kind) && Editor.Moving != null && Faces.Gantry(Editor.Moving.Kind)) s.Kind = Faces.Led(Faces.Korean(s.Kind), ai.m_highwayRules);
             seg.GetClosestPositionAndDirection(hit, out var mid, out var dir);
             bool inverted = (seg.m_flags & NetSegment.Flags.Invert) != 0;
             if (inverted) dir = -dir;
@@ -352,7 +401,7 @@ namespace RoadManager.Signs
                 var ahead = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.forward * 5f;
                 edgeA = s.At - ahead;
                 edgeB = s.At + ahead;
-                return why ?? Crowded(s, false);
+                return loose ? null : why ?? Crowded(s, false);
             }
             var right = new Vector3(dir.z, 0f, -dir.x);
             float side = Vector3.Dot(hit - mid, right) >= 0f ? 1f : -1f;
@@ -430,14 +479,15 @@ namespace RoadManager.Signs
                 // 판 폭은 바깥 두 차로(한 차로면 그 차로) 안
                 s.Room = Mathf.Max(1.8f, use * 0.92f);
             }
+            if (loose) return null;
             if ((high || Faces.Exit(s.Kind) || Faces.Rest(s.Kind) || Faces.Pole(s.Kind)) && !ai.m_highwayRules) return "고속도로에만 놓을 수 있어요";
             return Crowded(s, high);
         }
 
-        static string Crowded(Sign s, bool high)
+        static string Crowded(Sign s, bool high, float gap = 3f)
         {
             foreach (var o in SignSave.All)
-                if (o != Editor.Moving && Mathf.Abs(o.Spot.y - s.Spot.y) < 6f && Flat(o.Spot, s.Spot) < (high && Faces.Gantry(o.Kind) ? 8f : 3f)) return "표지판과 겹쳐요";
+                if (o != Editor.Moving && Mathf.Abs(o.Spot.y - s.Spot.y) < 6f && Flat(o.Spot, s.Spot) < (high && Faces.Gantry(o.Kind) ? 8f : gap)) return "표지판과 겹쳐요";
             return null;
         }
 
@@ -455,10 +505,10 @@ namespace RoadManager.Signs
         /// <summary>고가 옆에 선 기둥에서 다리 옆면까지(m). 땅이나 길 위에 서면 0.</summary>
         static float Shelf(Vector3 mid, Vector3 right, float x, float half) => Mathf.Abs(x) > half + 0.2f && High(mid, right, x) ? Mathf.Abs(x) - half : 0f;
 
-        /// <summary>옛 규칙으로 갓길이나 합류 구간 안쪽, 고가 옆 허공에 선 것: 같은 길 · 같은 쪽에 다시 맞춘 사본, 그럴 것이 없으면 null.</summary>
+        /// <summary>옛 규칙으로 갓길이나 합류 구간 안쪽, 고가 옆 허공에 선 것(손으로 옮기거나 돌린 것은 둠): 같은 길 · 같은 쪽에 다시 맞춘 사본, 그럴 것이 없으면 null.</summary>
         internal Sign Lifted(Sign s)
         {
-            if (s.Kind == Kind.KrOut || Faces.Twin(s.Kind) || !Route.Road(s, out ushort seg, out var mid, out _)) return null;
+            if (s.Shift != Vector3.zero || s.Turn != 0f || s.Kind == Kind.KrOut || Faces.Twin(s.Kind) || !Route.Road(s, out ushort seg, out var mid, out _)) return null;
             float half = Singleton<NetManager>.instance.m_segments.m_buffer[seg].Info.m_halfWidth;
             var right = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.right;
             var made = s.Copy();
@@ -503,9 +553,13 @@ namespace RoadManager.Signs
         /// <summary>길 가운데에서 끝선까지. cars = 차로와 주차 칸의 바깥 끝, bare = 인도가 없음.</summary>
         internal static float Edge(float half, float pavement, float cars, bool bare) => Mathf.Max(half - pavement, bare ? Mathf.Min(half, cars + Shoulder) : cars);
 
+        /// <summary>대중교통 모드가 고속도로에 구역을 지정하려고 만든 사본의 이름 끝. 갓길에 인도 차선만 넣은 것이라 길 모양은 원래 고속도로와 같음.</summary>
+        const string Walkable = " (TE Walk)";
+
         /// <summary>이 쪽에 인도가 없음.</summary>
-        static bool Bare(NetInfo info, float side)
+        internal static bool Bare(NetInfo info, float side)
         {
+            if (info.name != null && info.name.EndsWith(Walkable, StringComparison.Ordinal)) return true;
             foreach (var l in info.m_lanes)
                 if (l.m_laneType == NetInfo.LaneType.Pedestrian && l.m_position * side > 0f) return false;
             return true;
@@ -575,9 +629,12 @@ namespace RoadManager.Signs
             }
             if (!Placed) return;
             var c = Why == null ? Pal.MapArea : Pal.MapBad;
-            float w = MapStroke.Width(0.3f, 4f);
-            MapStroke.Segment(cam, edgeA + Low, edgeB + Low, c, w, halo: true, span: Span);
-            if (Faces.Gantry(Draft.Kind)) MapStroke.Segment(cam, edgeC + Low, edgeD + Low, c, w, halo: true, span: Span);
+            if (!Editor.Loose)
+            {
+                float w = MapStroke.Width(0.3f, 4f);
+                MapStroke.Segment(cam, edgeA + Low, edgeB + Low, c, w, halo: true, span: Span);
+                if (Faces.Gantry(Draft.Kind)) MapStroke.Segment(cam, edgeC + Low, edgeD + Low, c, w, halo: true, span: Span);
+            }
             Feet(cam, Draft, c);
         }
 
@@ -603,6 +660,7 @@ namespace RoadManager.Signs
         protected override void OnDisable()
         {
             base.OnDisable();
+            Editor.OffDial();
             Hover = null;
             Placed = false;
             Row = -1;

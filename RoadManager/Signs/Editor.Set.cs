@@ -11,19 +11,21 @@ namespace RoadManager.Signs
     {
         const string IcSet = "M7 21V11M7 11V3M7 11C7 8 9 7 12 7h7M16 4l3 3-3 3M4 6l3-3 3 3";
 
-        static readonly string[] SetKinds = { "분기점 · 나들목", "고속도로 입구" };
         static readonly Site[] noSites = new Site[0];
 
         /// <summary>한 벌에 넣을 글: 분기점(한국 · 일본) · 입구(한국 · 일본).</summary>
         static readonly Sign[] forms = new Sign[4];
         static readonly bool[,] off = new bool[4, 6];
-        static bool gate, setAimed;
+        static bool setAimed;
         static Site[] sites = noSites;
         static ushort setSeg;
         static Vector3 setAt, setSpot;
         static string setWhy;
 
-        internal static bool OnSet => Open && pane == Pane.Set;
+        internal static bool OnSet => Open && pane is Pane.Set or Pane.Gate;
+
+        /// <summary>국도에서 고속도로로 들어가는 쪽의 한 벌.</summary>
+        static bool gate => pane == Pane.Gate;
 
         static int FormAt => (gate ? 2 : 0) + (japan ? 1 : 0);
 
@@ -159,17 +161,9 @@ namespace RoadManager.Signs
 
         static void SetBody(float w)
         {
-            Note(w, gate ? "고속도로로 들어가는 길을 누르면 자리를 잡아요." : "갈라지는 곳을 누르면 적힌 거리만큼 앞에 서요.");
+            Note(w, gate ? "고속도로로 들어가는 길을 누르면 자리를 잡아요." : "갈라지는 곳을 누르면 적힌 거리만큼 앞에 서요. 나들목과 분기점 모두 돼요.");
             Segmented.In(new Rect(Pad, fy, w, FieldH), Countries, japan ? 1 : 0, out int c, true);
             if (c >= 0 && c == 1 != japan) Switched(() => japan = c == 1);
-            fy += FieldH + Ux.Step16;
-            Segmented.In(new Rect(Pad, fy, w, FieldH), SetKinds, gate ? 1 : 0, out int g, true);
-            if (g >= 0 && g == 1 != gate)
-            {
-                LeaveSet();
-                gate = g == 1;
-                GUIUtility.keyboardControl = 0;
-            }
             fy += FieldH + Ux.Step16;
             Rows(SetForm, w);
             if (japan) Small(w, InJapanese);

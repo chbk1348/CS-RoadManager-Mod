@@ -11,11 +11,11 @@ namespace RoadManager.Signs
 
         static readonly string[] TopicNames = { "재난 통제", "앞쪽 정체", "날씨", "직접 적은 문구" }, TopicWhen = { "대피 중일 때만", "앞길 5km 안의 첫 정체", "비 · 안개 · 눈일 때만", "두 줄까지" };
 
-        /// <summary>대어 보는 전광판(한국 · 일본).</summary>
-        static readonly Sign[] leds = new Sign[2];
+        /// <summary>대어 보는 전광판(기둥 · 문형마다 한국 · 일본).</summary>
+        static readonly Sign[] leds = new Sign[4];
         static float ledAt;
 
-        static Sign LedDraft => leds[japan ? 1 : 0] ??= Sign.New(japan ? Kind.JpLedPost : Kind.KrLedPost);
+        static Sign LedDraft => leds[(pane == Pane.FastLed ? 2 : 0) + (japan ? 1 : 0)] ??= Sign.New(Faces.Led(!japan, pane == Pane.FastLed));
 
         static void LedBody(Sign s, float w)
         {

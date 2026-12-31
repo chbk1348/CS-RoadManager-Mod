@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using ColossalFramework;
-using ColossalFramework.Math;
 using CSModernUX;
 using RoadManager.Roads;
 using RoadManager.Signs;
@@ -20,13 +19,15 @@ namespace RoadManager.Traffic
         /// <summary>길이(m) · 평균 속도(km/h) · 가운데 자리.</summary>
         public float Length, Speed;
         public Vector3 At;
+        /// <summary>지나는 버스 노선 수(대중교통 모드가 있을 때).</summary>
+        public int Buses;
     }
 
     /// <summary>노선 하나의 상태별 길이(m).</summary>
     internal struct LineFlow { public Line Line; public float Total, Slow, Jam; }
 
     /// <summary>
-    /// 잰 값으로 소통 상태를 정리함: 구간 · 방향마다 상태, 막히는 길 순위, 노선별 소통, 지도에 칠할 선. 상황판이 열린 동안 몇 초마다, 프레임에 나눠서.
+    /// 잰 값으로 소통 상태를 정리함: 구간 · 방향마다 상태, 막히는 길 순위, 노선별 소통. 지도 색은 Layer. 상황판이 열린 동안 몇 초마다, 프레임에 나눠서.
     /// </summary>
     internal static class Flows
     {
@@ -39,16 +40,18 @@ namespace RoadManager.Traffic
         const float Shortest = 100f, Again = 3f;
         const int Slice = 2048, Top = 8;
 
-        internal struct Paint { public Bezier3 Curve; public Bounds Box; public Flow Flow; }
-
+        /// <summary>칸마다 Flow + 차가 다니는 방향이면 Has.</summary>
         static byte[] state, next;
+        const byte Has = 4;
         static readonly List<int> bad = new();
-        static List<Paint> paint = new(), nextPaint = new();
         static int at = -1;
         static float doneAt = -100f, road, jam;
 
         internal static bool Ready { get; private set; }
-        internal static List<Paint> Paints => paint;
+        /// <summary>정리를 마칠 때마다 1씩 늚(0 = 아직).</summary>
+        internal static int Stamp { get; private set; }
+        internal static Flow State(int slot) => (Flow)(state[slot] & 3);
+        internal static bool Runs(int slot) => (state[slot] & Has) != 0;
         internal static Queue[] Queues = new Queue[0];
         internal static LineFlow[] ByLine = new LineFlow[0];
         /// <summary>정체 구간 길이(m, 방향마다 셈)와 전체 도로에서 차지하는 몫.</summary>
@@ -58,8 +61,7 @@ namespace RoadManager.Traffic
         {
             state = next = null;
             bad.Clear();
-            paint.Clear();
-            nextPaint.Clear();
+            Layer.Free();
             at = -1;
             doneAt = -100f;
             Ready = false;
@@ -104,21 +106,17 @@ namespace RoadManager.Traffic
                     next = new byte[n * 2];
                 }
                 bad.Clear();
-                nextPaint.Clear();
                 road = jam = 0f;
             }
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
-            bool left = Singleton<SimulationManager>.instance.m_metaData.m_invertTraffic == SimulationMetaData.MetaBool.True;
-            for (int end = Mathf.Min(state.Length / 2, at + Slice); at < end; at++) Look((ushort)at, ref b[at], left);
+            for (int end = Mathf.Min(state.Length / 2, at + Slice); at < end; at++) Look(at, ref b[at]);
             if (at < state.Length / 2) return;
             at = -1;
             doneAt = Time.realtimeSinceStartup;
             var t = state;
             state = next;
             next = t;
-            var p = paint;
-            paint = nextPaint;
-            nextPaint = p;
+            Stamp++;
             JamLength = jam;
             JamShare = road > 0f ? jam / road : 0f;
             Queues = Rank();
@@ -126,27 +124,26 @@ namespace RoadManager.Traffic
             Ready = true;
         }
 
-        static void Look(ushort id, ref NetSegment s, bool left)
+        /// <summary>차가 다니는 도로인가.</summary>
+        internal static bool Road(ref NetSegment s) => (s.m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) == NetSegment.Flags.Created && s.Info is { } info && info.m_netAI is RoadBaseAI && info.m_lanes != null;
+
+        static void Look(int id, ref NetSegment s)
         {
             next[id * 2] = next[id * 2 + 1] = 0;
-            var info = s.Info;
-            if ((s.m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) != NetSegment.Flags.Created || info == null || info.m_netAI is not RoadBaseAI || info.m_lanes == null) return;
-            Lanes(info, (s.m_flags & NetSegment.Flags.Invert) != 0, out int ahead, out int back);
-            bool both = ahead > 0 && back > 0, seen = !info.m_netAI.IsUnderground();
+            if (!Road(ref s)) return;
+            Lanes(s.Info, (s.m_flags & NetSegment.Flags.Invert) != 0, out int ahead, out int back);
             for (int k = 0; k < 2; k++)
             {
                 int lanes = k == 0 ? ahead : back;
                 if (lanes == 0) continue;
                 road += s.m_averageLength;
                 int slot = id * 2 + k;
+                next[slot] = Has;
                 float cars = Speeds.Read(slot, out float share, out _);
                 var f = Judge(cars, share, s.m_averageLength * lanes / 1000f);
-                if (f == Flow.None) continue;
-                next[slot] = (byte)f;
-                if (f != Flow.Good) bad.Add(slot);
+                next[slot] |= (byte)f;
+                if (f >= Flow.Slow) bad.Add(slot);
                 if (f == Flow.Jam) jam += s.m_averageLength;
-                // 왕복 도로는 방향마다 제 쪽에 나란히
-                if (seen) nextPaint.Add(Stroke(MapStroke.Road(id), both ? info.m_halfWidth * 0.35f * (k == 0 != left ? 1f : -1f) : 0f, f));
             }
         }
 
@@ -171,21 +168,6 @@ namespace RoadManager.Traffic
             float cars = Speeds.Read(Speeds.Slot(id, toEnd), out float share, out _);
             return Judge(cars, share, s.m_averageLength * (toEnd ? ahead : back) / 1000f);
         }
-
-        static Paint Stroke(Bezier3 c, float right, Flow f)
-        {
-            if (right != 0f)
-            {
-                Vector3 a = Side(c.b - c.a) * right, d = Side(c.d - c.c) * right;
-                c.a += a;
-                c.b += a;
-                c.c += d;
-                c.d += d;
-            }
-            return new Paint { Curve = c, Box = c.GetBounds(), Flow = f };
-        }
-
-        static Vector3 Side(Vector3 go) => new Vector3(go.z, 0f, -go.x).normalized;
 
         // ---------------- 막히는 길
 
@@ -249,6 +231,7 @@ namespace RoadManager.Traffic
                 }
             });
             var list = new List<Queue>();
+            var buses = new HashSet<int>();
             foreach (var g in groups)
             {
                 float length = 0f, cars = 0f, speed = 0f;
@@ -268,8 +251,11 @@ namespace RoadManager.Traffic
                 int best = g[0];
                 foreach (int slot in g)
                     if ((segs[slot >> 1].m_middlePosition - mid).sqrMagnitude < (segs[best >> 1].m_middlePosition - mid).sqrMagnitude) best = slot;
+                buses.Clear();
+                foreach (int slot in g)
+                    for (int i = 0, line; (line = Transit.Bus(slot >> 1, (slot & 1) == 0, i)) != 0; i++) buses.Add(line);
                 string name = Name(g[0] >> 1);
-                list.Add(new Queue { Name = (name.Length > 0 ? name : "이름 없는 길") + Heading(go, length), Flow = (Flow)state[g[0]], Length = length, Speed = speed / Mathf.Max(0.01f, cars), At = segs[best >> 1].m_middlePosition });
+                list.Add(new Queue { Name = (name.Length > 0 ? name : "이름 없는 길") + Heading(go, length), Flow = State(g[0]), Length = length, Speed = speed / Mathf.Max(0.01f, cars), At = segs[best >> 1].m_middlePosition, Buses = buses.Count });
             }
             list.Sort((a, b) => a.Flow != b.Flow ? b.Flow.CompareTo(a.Flow) : b.Length.CompareTo(a.Length));
             if (list.Count > Top) list.RemoveRange(Top, list.Count - Top);
@@ -295,7 +281,7 @@ namespace RoadManager.Traffic
                     foreach (var s in p.Steps)
                     {
                         float len = b[s.Seg].m_averageLength;
-                        var now = (Flow)state[Speeds.Slot(s.Seg, s.ToEnd)];
+                        var now = State(Speeds.Slot(s.Seg, s.ToEnd));
                         f.Total += len;
                         if (now == Flow.Jam) f.Jam += len;
                         else if (now == Flow.Slow) f.Slow += len;

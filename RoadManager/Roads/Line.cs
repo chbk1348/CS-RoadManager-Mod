@@ -295,6 +295,7 @@ namespace RoadManager.Roads
             {
                 Lines.All = Unpack(data, Names.Kept, out Lines.Next, out Names.Off);
                 Lines.Fresh = true;
+                Names.Publish();
                 CSModernLog.Info($"노선 {Lines.All.Length}개 · 바꾼 도로 이름 {Names.Kept.Count}곳 읽음");
             }
             catch (Exception e)

@@ -37,6 +37,10 @@ namespace RoadManager.Signs
             var wing = new ColossalFramework.Math.Bezier3(new Vector3(8f, 0f, 0f), new Vector3(9f, 0f, 10f), new Vector3(10f, 0f, 20f), new Vector3(11f, 0f, 30f));
             foreach (var c in new[] { wing, wing.Invert() })
                 if (Mathf.Abs(SignTool.Cross(c, Vector3.forward * 15f, Vector3.forward, Vector3.right) - 9.5f) > 0.02f || Mathf.Abs(SignTool.Cross(c, Vector3.back * 5f, Vector3.forward, Vector3.right) - 8f) > 0.02f) return "길 옆선";
+            // 회전판: 남쪽을 잡고 서쪽으로 = 오른쪽으로 90도 · 한 바퀴를 넘으면 반대쪽으로 · 옮긴 자리는 Sign.Spot 의 거꾸로, 멀면 60m 까지
+            if (Editor.Turned(0f, Vector3.back, Vector3.left) != 90f || Editor.Turned(170f, Vector3.back, Vector3.left) != -100f || Editor.Turned(-3f, Vector3.right, Vector3.right * 9f) != -3f) return "회전판 " + Editor.Turned(0f, Vector3.back, Vector3.left);
+            var drag = new Sign { At = new Vector3(100f, 5f, -40f), Yaw = 30f, Shift = new Vector3(-2.5f, 0.7f, 6.1f) };
+            if ((Editor.Moved(drag.At, drag.Yaw, drag.Spot, 0.7f) - drag.Shift).magnitude > 0.001f || Editor.Moved(drag.At, 0f, drag.At + Vector3.right * 90f, 0f).x != 60f) return "끌어 옮긴 자리";
             string way = CheckRoute();
             if (way != null) return "거리: " + way;
             var arrow = Sign.New(Kind.KrAhead, true);

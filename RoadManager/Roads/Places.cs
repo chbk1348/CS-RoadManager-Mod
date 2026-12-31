@@ -27,6 +27,8 @@ namespace RoadManager.Roads
         // 찾은 것(저장하지 않음)
         public PlaceKind Judged;
         public bool Lost;
+        /// <summary>요금소 건물들.</summary>
+        public ushort[] Booths = new ushort[0];
         /// <summary>휴게소가 상행 · 하행에 따로 있으면 그 들어가는 곳마다 하나(지도 이름표의 자리).</summary>
         public Side[] Sides = new Side[0];
 
@@ -102,7 +104,7 @@ namespace RoadManager.Roads
         PlaceKind signKind;
         bool signKorean;
         /// <summary>
-        /// 지도 이름표의 글: 로마자 · 그 나라 말(예: Osaka JCT · 大阪JCT). 이름이 없거나 못 읽으면 한 줄. 늘 떠 있어 바뀔 때만 다시 지음.
+        /// 지도 이름표의 글: 로마자 · 그 나라 말(예: Osaka JCT · 大阪JCT). 이름이 없거나, 못 읽거나, 한자로 못 바꾼 이름(가타카나는 안 적음)이면 한 줄. 늘 떠 있어 바뀔 때만 다시 지음.
         /// 일본의 휴게소를 한국어로 적었으면 첫 줄은 한국어(예: 오사카 휴게소(상행) · 大阪 SA (上り)).
         /// </summary>
         public string[] Label(bool korean, byte way = 0)
@@ -117,20 +119,20 @@ namespace RoadManager.Roads
             string end = Kind switch { PlaceKind.Jct => "JCT", PlaceKind.Ic => "IC", PlaceKind.Sa => "SA", PlaceKind.Pa => "PA", PlaceKind.Toll => korean ? "요금소" : "料金所", _ => "숨김" };
             string name = Bare(Name), roman = Bare(Read(korean));
             if (name.Length == 0) return sign[way] = new[] { (end + " " + No.Trim()).Trim() + Toward(korean, way) };
-            bool rest = Kind is PlaceKind.Sa or PlaceKind.Pa;
+            bool rest = Kind is PlaceKind.Sa or PlaceKind.Pa, kana = !korean && Reading.Kanaed(name);
             if (rest)
             {
                 string kor = name + (Kind == PlaceKind.Sa ? " 휴게소" : " PA") + Toward(true, way), jp = Reading.Japanese(name) + " " + end + Toward(false, way);
                 string first = !korean && Reading.Korean(name) ? kor : roman.Length == 0 || roman == name ? null : roman + " " + end, last = korean ? kor : jp;
-                return sign[way] = first == null ? new[] { last } : new[] { first, last };
+                return sign[way] = kana ? new[] { kor } : first == null ? new[] { last } : new[] { first, last };
             }
-            string own = (korean ? name : Reading.Japanese(name)) + end;
-            return sign[way] = roman.Length == 0 || roman == name ? new[] { own } : new[] { roman + " " + (Kind == PlaceKind.Toll ? "TG" : end), own };
+            string own = (korean || kana ? name : Reading.Japanese(name)) + end, latin = roman + " " + (Kind == PlaceKind.Toll ? "TG" : end);
+            return sign[way] = roman.Length == 0 || roman == name ? new[] { own } : kana ? new[] { latin } : new[] { latin, own };
         }
 
         static string Toward(bool korean, byte way) => way == 0 ? "" : korean ? way == Up ? "(상행)" : "(하행)" : way == Up ? " (上り)" : " (下り)";
 
-        static readonly string[] Ends = { "분기점", "나들목", "휴게소", "요금소", "JCT.", "JCT", "IC", "SA", "PA" };
+        static readonly string[] Ends = { "분기점", "나들목", "휴게소", "요금소", "톨게이트", "料金所", "JCT.", "JCT", "IC", "SA", "PA" };
 
         /// <summary>적은 이름에 이미 붙은 뒷말을 뗌(두 번 붙지 않게).</summary>
         static string Bare(string name)
@@ -165,7 +167,7 @@ namespace RoadManager.Roads
     /// <summary>한 갈림목이나 요금소를 판정한 것.</summary>
     internal sealed class Gore
     {
-        public ushort Node;
+        public ushort Node, Booth;
         public PlaceKind Kind;
         public Vector3 At;
         /// <summary>연결로들의 가운데(휴게소가 있는 쪽).</summary>
@@ -354,7 +356,7 @@ namespace RoadManager.Roads
             for (int i = 0; i < list.m_size; i++)
             {
                 ref var b = ref man.m_buildings.m_buffer[list.m_buffer[i]];
-                if (b.Info?.m_buildingAI is TollBoothAI) gores.Add(new Gore { Kind = PlaceKind.Toll, At = b.m_position });
+                if (b.Info?.m_buildingAI is TollBoothAI) gores.Add(new Gore { Kind = PlaceKind.Toll, At = b.m_position, Booth = list.m_buffer[i] });
             }
         }
 
@@ -416,6 +418,7 @@ namespace RoadManager.Roads
                 was.Lost = false;
                 was.At = at;
                 was.Sides = g.FindAll(o => o.Node != 0).ConvertAll(o => new Place.Side { Node = o.Node, At = o.Mid }).ToArray();
+                was.Booths = g.FindAll(o => o.Booth != 0).ConvertAll(o => o.Booth).ToArray();
                 if (!was.Fixed) was.Kind = kind;
                 foreach (var one in g)
                     if (one.Node != 0) of[one.Node] = was.Id;
@@ -461,13 +464,15 @@ namespace RoadManager.Roads
             }
         }
 
-        /// <summary>찾은 곳의 이름: 요금소는 곁의 나들목, 나머지는 그 자리의 구역(나들목은 구역 밖에 있을 때가 많아 2km 안의 가장 가까운 구역까지). 없으면 빈 글.</summary>
+        /// <summary>찾은 곳의 이름: 요금소는 대중교통 모드에서 지은 이름이나 곁의 나들목, 나머지는 그 자리의 구역(나들목은 구역 밖에 있을 때가 많아 4km 안의 가장 가까운 구역까지). 없으면 빈 글.</summary>
         static string Area(Place p)
         {
             if (!Singleton<DistrictManager>.exists) return "";
+            foreach (ushort b in p.Booths)
+                if (Transit.Toll(b) is { Length: > 0 } own) return own;
             if (p.Kind == PlaceKind.Toll) return Near(p.At, 1500f, PlaceKind.Ic)?.Name ?? "";
             string here = District(p.At);
-            for (float r = 200f; here.Length == 0 && r <= 2000f; r += 200f)
+            for (float r = 200f; here.Length == 0 && r <= 4000f; r += 200f)
                 for (int i = 0; here.Length == 0 && i < 16; i++) here = District(p.At + new Vector3(Mathf.Cos(i * Mathf.PI / 8f), 0f, Mathf.Sin(i * Mathf.PI / 8f)) * r);
             return here;
         }
@@ -478,6 +483,50 @@ namespace RoadManager.Roads
             var man = Singleton<DistrictManager>.instance;
             byte d = man.GetDistrict(at);
             return d == 0 ? "" : man.GetDistrictName(d) ?? "";
+        }
+
+        /// <summary>분기점 이름이 없을 때 지명을 찾을 곳.</summary>
+        internal static readonly Atlas Map = new() { Area = District, Toward = Toward, Edge = Edge };
+
+        static string Toward(Vector3 from, Vector3 to, string here, string but)
+        {
+            var man = Singleton<DistrictManager>.instance;
+            var go = new Vector2(to.x - from.x, to.z - from.z).normalized;
+            string best = "";
+            float min = float.MaxValue;
+            for (int i = 1; i < man.m_districts.m_size; i++)
+            {
+                ref var d = ref man.m_districts.m_buffer[i];
+                if ((d.m_flags & global::District.Flags.Created) == 0 || d.m_nameLocation == Vector3.zero) continue;
+                var v = new Vector2(d.m_nameLocation.x - from.x, d.m_nameLocation.z - from.z);
+                float far = v.magnitude;
+                // 앞쪽 45도 안
+                if (far >= min || Vector2.Dot(v, go) < far * 0.7f) continue;
+                string name = man.GetDistrictName(i) ?? "";
+                if (name.Length == 0 || name == here || name == but) continue;
+                min = far;
+                best = name;
+            }
+            return best;
+        }
+
+        /// <summary>게임이 지은 외부 연결 이름은 이 도시와 상관없는 먼 도시라, 손으로 적은 것(대중교통 모드의 방위 도시까지)만.</summary>
+        static string Edge(ushort node)
+        {
+            ref var n = ref Singleton<NetManager>.instance.m_nodes.m_buffer[node];
+            if ((n.m_flags & NetNode.Flags.Outside) == 0) return "";
+            var man = Singleton<BuildingManager>.instance;
+            foreach (ushort id in man.GetOutsideConnections())
+            {
+                if (SignTool.Flat(man.m_buildings.m_buffer[id].m_position, n.m_position) >= 100f) continue;
+                if (Transit.City(id, out string name, out string roman))
+                {
+                    Reading.Give(name, roman);
+                    return name;
+                }
+                if ((man.m_buildings.m_buffer[id].m_flags & Building.Flags.CustomName) != 0) return man.GetBuildingName(id, InstanceID.Empty) ?? "";
+            }
+            return "";
         }
 
         // ---------------- 안내판의 번호 · 이름 칸

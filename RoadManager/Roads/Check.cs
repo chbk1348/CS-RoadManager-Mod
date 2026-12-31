@@ -334,8 +334,20 @@ namespace RoadManager.Roads
             Towns.Count(walk, Of, new[] { road });
             if (ic.No != "15" || jct.No != "2") return "손으로 적은 번호 " + ic.No + " " + jct.No;
             // 구역: 지금 있는 구역이 아닌 다음 구역
-            var town = Towns.District(walk, p => p.x < 1200f ? "가" : p.x < 2200f ? "" : "나", 1, 1);
+            var map = new Atlas { Area = p => p.x < 1200f ? "가" : p.x < 2200f ? "" : p.x < 3200f ? "나" : "다", Edge = n => n == 9 ? "밖" : "", Toward = (a, b, here, but) => b.x > a.x ? "동" : "서" };
+            var town = Towns.Beyond(walk, map, 1, 1, 9000f);
             if (town?.Name != "나" || after == 0) return "다음 구역 " + town?.Name;
+            if (Towns.Beyond(walk, map, 1, 1, 9000f, "나")?.Name != "다" || Towns.Beyond(walk, map, 1, 1, 400f)?.Name != "동") return "구역이 안 나오는 길의 지명";
+            // 앞에 이름 있는 분기점이 없는 본선 끝: 도시 밖 이름. 이름 있는 곳 다음은 둘째 지명
+            var last = Towns.First(walk, Of, 7, walk.Next(7, nodes[7].m_segment0), null, map);
+            var two = Towns.First(walk, Of, 1, 1, null, map);
+            if (last?.Name != "밖" || two?.Name != "가람" || two.Then?.Name != "나루") return "본선 끝의 지명 " + last?.Name + " " + two?.Name + " " + two?.Then?.Name;
+            // 이정표: 모자란 줄은 지나는 구역으로, 가까운 차례
+            string Rows(int most, Func<ushort, Place> of) => string.Join(" ", Towns.Listed(walk, of, map, 1, 2, most).ConvertAll(o => o.Place.Name).ToArray());
+            if (Rows(2, Of) != "가람 나루" || Rows(3, Of) != "가람 나 나루" || Rows(3, n => null) != "나 다 밖") return "이정표에 적을 곳 " + Rows(3, Of) + " / " + Rows(3, n => null);
+            ways[1] = 3; fast[1] = fast[3] = fast[5] = false;
+            if (Rows(3, n => null) != "나 다 밖") return "일반도로의 이정표 " + Rows(3, n => null);
+            fast[1] = fast[3] = fast[5] = true; ways[1] = 1;
             // 저절로 채울 칸이 묶음끼리 겹치지 않음
             foreach (Kind k in Enum.GetValues(typeof(Kind)))
             {
@@ -383,6 +395,8 @@ namespace RoadManager.Roads
                 var stop = new Place { Kind = PlaceKind.Sa, Name = "오사카" };
                 string Rest(bool korean, byte way) => string.Join("|", stop.Label(korean, way));
                 if (Rest(false, Place.Up) != "오사카 휴게소(상행)|大阪 SA (上り)" || Rest(false, Place.Down) != "오사카 휴게소(하행)|大阪 SA (下り)" || Rest(false, 0) != "오사카 휴게소|大阪 SA" || !Rest(true, Place.Up).EndsWith(" SA|오사카 휴게소(상행)")) return "휴게소 이름표 " + Rest(false, Place.Up) + " " + Rest(true, Place.Up);
+                stop.Name = "가람";
+                if (Map(PlaceKind.Ic, false, "가람") != "Karan IC" || Rest(false, Place.Up) != "가람 휴게소(상행)" || Map(PlaceKind.Ic, false, "カラム") != "Karamu IC|カラムIC") return "가타카나 뺀 이름표 " + Map(PlaceKind.Ic, false, "가람") + " " + Rest(false, Place.Up);
                 stop.Sides = new[] { new Place.Side { Way = Place.Up }, new Place.Side { Way = Place.Down }, new Place.Side { Way = Place.Up } };
                 if (stop.Spots != 3 || !stop.Spot(1, out _, out byte second) || second != Place.Down || stop.Spot(2, out _, out _)) return "휴게소 방향마다 하나";
                 stop.Kind = PlaceKind.Ic;

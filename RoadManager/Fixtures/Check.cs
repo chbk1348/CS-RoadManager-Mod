@@ -20,6 +20,10 @@ namespace RoadManager.Fixtures
             if (run == null || run.Length != 26 || (run[25] - arc[50]).magnitude > 0.01f || Mathf.Abs(Vector3.Distance(run[3], run[4]) - 4f) > 0.05f) return "고른 간격 " + run?.Length;
             if (Tracer.Even(new List<Vector3> { Vector3.zero, new(5f, 0f, 0f) }) != null) return "짧은 토막";
             if (Sweep.Step(3f, 0, 9) != 1.5f || Sweep.Step(3f, 1, 9) != 2.5f || Sweep.Step(3f, 4, 9) != 3f || Sweep.Step(2f, 8, 9) != 1f || Sweep.Step(5f, 7, 9) != 4f) return "벽 끝 단";
+            // 동쪽으로 가는 길의 오른쪽(남쪽) 길가에 정류장: 오른쪽 앞뒤 10m 만 비움
+            var stop = new List<Vector3> { new(50f, 0f, -8f) };
+            bool At(float x, float side) => Tracer.Stopped(stop, new Vector3(x, 0f, 0f), Vector3.right, Vector3.back, side);
+            if (!At(50f, 1f) || !At(41f, 1f) || At(39f, 1f) || At(50f, -1f)) return "정류장 앞 비우기";
             var raw = new List<byte[]>();
             var broken = new List<byte[]>();
             for (int v = 0; v < 24; v++)

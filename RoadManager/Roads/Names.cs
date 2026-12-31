@@ -15,12 +15,15 @@ namespace RoadManager.Roads
         internal struct Was { public string Old, Now; }
 
         internal static readonly Dictionary<ushort, Was> Kept = new();
+        /// <summary>Kept 의 사본(메인 스레드가 읽음). 통째로 갈아 끼움.</summary>
+        static Dictionary<ushort, Was> seen = new();
         /// <summary>이 도시에서는 이름을 되돌려 둠(모드를 빼기 전에).</summary>
         internal static bool Off;
 
         internal static void Clear()
         {
             Kept.Clear();
+            seen = new Dictionary<ushort, Was>();
             Off = false;
         }
 
@@ -42,6 +45,7 @@ namespace RoadManager.Roads
                 try
                 {
                     int n = Apply(Kept, want, off, Get, Set, Beside);
+                    Publish();
                     if (n > 0) CSModernLog.Info($"도로 이름 {n}곳을 노선에 맞춤");
                 }
                 catch (Exception e)
@@ -49,6 +53,17 @@ namespace RoadManager.Roads
                     CSModernLog.Exception(e, "도로 이름 바꾸기");
                 }
             });
+        }
+
+        internal static void Publish() => seen = new Dictionary<ushort, Was>(Kept);
+
+        /// <summary>노선이 이름을 바꾸기 전의 길 이름. 바꾸지 않은 길이면 지금 이름.</summary>
+        internal static string Before(ushort id)
+        {
+            var net = Singleton<NetManager>.instance;
+            string now = net.GetSegmentName(id);
+            if (!seen.TryGetValue(id, out var was) || was.Now != now) return now;
+            return was.Old.Length > 0 ? was.Old : net.GetDefaultSegmentName(id);
         }
 
         /// <summary>직접 지은 이름(없으면 빈 글, 구간이 없어졌으면 null).</summary>

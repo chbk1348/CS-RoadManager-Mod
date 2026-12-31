@@ -72,29 +72,42 @@ namespace RoadManager.Roads
             lastSeg = seg;
             lastKind = s.Kind;
             lastYaw = s.Yaw;
-            return Fill(s, true, false);
+            return Fill(s, true, false, seg);
         }
 
-        /// <summary>draft = 노선이 없는 길에서는 비움, force = 손으로 적은 칸도 채움.</summary>
-        internal static bool Fill(Sign s, bool draft, bool force)
+        /// <summary>draft = 노선이 없는 길에서는 비움, force = 손으로 적은 칸도 채움, on = 짚고 있는 길(0 = 자리를 보고 찾음).</summary>
+        internal static bool Fill(Sign s, bool draft, bool force, ushort on = 0)
         {
-            if (!Any(s.Kind) || !Route.Road(s, out ushort seg, out _, out bool toEnd)) return false;
+            if (!Any(s.Kind)) return false;
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            ushort seg = 0;
+            bool toEnd = false;
+            // 연결로가 맞닿은 끝선에 서면 자리만 보고는 본선 대신 연결로를 고름. 갈라지는 끝의 판은 자리로 찾음
+            if (on == 0 || Faces.Twin(s.Kind)) Route.Road(s, out seg, out _, out toEnd);
+            if (seg == 0)
+            {
+                if (on == 0) return false;
+                seg = on;
+                b[seg].GetClosestPositionAndDirection(s.At, out _, out var dir);
+                toEnd = Vector3.Dot(dir, Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.forward) > 0f;
+            }
             var w = Bundle.Roads();
             ushort node = toEnd ? b[seg].m_endNode : b[seg].m_startNode;
             if (Faces.Stop(s.Kind)) return Places.Aim(w, s, seg, node, draft, force);
-            if (Faces.Miles(s.Kind)) return Rows(s, Towns.Ahead(w, Places.Of, seg, node, s.To.Length), w.Pos, draft, force);
+            if (Faces.Miles(s.Kind)) return Rows(s, Towns.Listed(w, Places.Of, Places.Map, seg, node, s.To.Length), w.Pos, draft, force);
             Found f;
-            if (Faces.Twin(s.Kind) || s.Kind == Kind.KrOut)
+            // 갈라지는 끝의 판: 갈라지기 바로 앞에 놓았으면 그 갈림목, 아니면 이미 갈라진 길에서 거슬러 찾음. 둘 다 없으면 앞길에서
+            ushort into = seg, gore = node;
+            bool end = Faces.Twin(s.Kind) || s.Kind == Kind.KrOut;
+            if (end && (w.Fork(node, seg) == seg && SignTool.Flat(w.Pos(node), s.Spot) < 150f || Bundle.Into(w, ref into, out gore)))
             {
-                bool found = Bundle.Into(w, ref seg, out node);
-                f = found ? Fork(w, look, seg, node) : default;
-                if (found) Name(ref f, w, Places.Of, seg, node);
+                f = Fork(w, look, into, gore);
+                Name(ref f, w, Places.Of, into, gore, Places.Map);
             }
             else if (s.Kind is Kind.KrGuide or Kind.JpGuide or Kind.KrEntry or Kind.JpEnter)
             {
                 f = Cross(w, look, seg, node);
-                Name(ref f, w, Places.Of, Places.District, seg, node);
+                Cross(ref f, w, Places.Of, Places.Map, seg, node);
                 if (Places.Has(s.Kind)) f.Place = Places.Near(s.At, 1500f, PlaceKind.Ic);
             }
             else
@@ -102,7 +115,8 @@ namespace RoadManager.Roads
                 var here = On(seg);
                 float far = 0f;
                 bool found = false;
-                for (int i = 0; i < 64 && far < 5200f; i++)
+                ushort first = seg, tail = w.Other(seg, node);
+                for (int i = 0; i < 400 && far < 8000f; i++)
                 {
                     // 한 벌의 판은 가리키는 갈림목까지, 그 앞의 다른 출구는 지나침
                     if (w.Fork(node, seg) == seg && (!s.Goal.Set || SignTool.Flat(Singleton<NetManager>.instance.m_nodes.m_buffer[node].m_position, s.Goal.At) < 10f)) { found = true; break; }
@@ -114,7 +128,8 @@ namespace RoadManager.Roads
                 }
                 f = found ? Fork(w, look, seg, node) : default;
                 f.Through ??= here;
-                if (found) Name(ref f, w, Places.Of, seg, node);
+                if (found) Name(ref f, w, Places.Of, seg, node, Places.Map);
+                else f.ThroughTo = Towns.First(w, Places.Of, tail, first, null, Places.Map);
             }
             return Put(s, f, draft, force);
         }
@@ -130,7 +145,7 @@ namespace RoadManager.Roads
                 if (into != 0)
                 {
                     f = Fork(w, look, into, node);
-                    Name(ref f, w, Places.Of, into, node);
+                    Name(ref f, w, Places.Of, into, node, Places.Map);
                 }
             }
             else if (w.Enter(seg, out var g) == null)
@@ -138,7 +153,7 @@ namespace RoadManager.Roads
                 if (g.ForkNode != 0)
                 {
                     f = Fork(w, look, g.ForkSeg, g.ForkNode);
-                    Name(ref f, w, Places.Of, g.ForkSeg, g.ForkNode);
+                    Name(ref f, w, Places.Of, g.ForkSeg, g.ForkNode, Places.Map);
                 }
                 f.Fast = Reach(w, look, g.Node, g.Ramp, null);
                 f.Place = Places.Near(at, 1500f, PlaceKind.Ic);
@@ -150,19 +165,19 @@ namespace RoadManager.Roads
         internal static bool Any(Kind k) => Slots(k) != 0 || Faces.Stop(k);
 
         /// <summary>갈림목의 이름과 양쪽의 지명: 곧은 쪽은 다음 분기점 · 나들목, 나가는 쪽은 나들목이면 그 이름, 분기점이면 갈아탄 고속도로의 다음 곳.</summary>
-        internal static void Name(ref Found f, Walk w, Func<ushort, Place> of, ushort into, ushort node)
+        internal static void Name(ref Found f, Walk w, Func<ushort, Place> of, ushort into, ushort node, Atlas map = null)
         {
             ushort through = w.Next(node, into), exit = w.Next(node, into, through);
             f.Place = of(node);
-            f.ThroughTo = Towns.First(w, of, node, through, f.Place);
-            f.ExitTo = f.Place?.Kind == PlaceKind.Jct ? Towns.First(w, of, node, exit, f.Place) : Town.Of(f.Place);
+            f.ThroughTo = Towns.First(w, of, node, through, f.Place, map);
+            f.ExitTo = f.Place?.Kind == PlaceKind.Jct ? Towns.First(w, of, node, exit, f.Place, map) : Town.Of(f.Place) ?? Towns.Beyond(w, map, node, exit, Towns.Street);
             f.RightExit = w.Right(node, through, exit);
             f.LeftTo = f.RightExit ? f.ThroughTo : f.ExitTo;
             f.RightTo = f.RightExit ? f.ExitTo : f.ThroughTo;
         }
 
         /// <summary>앞의 첫 교차로에서 방향마다 다음 구역, 고속도로로 들어가는 쪽은 그 고속도로의 다음 곳.</summary>
-        internal static void Name(ref Found f, Walk w, Func<ushort, Place> of, Func<Vector3, string> area, ushort seg, ushort node)
+        internal static void Cross(ref Found f, Walk w, Func<ushort, Place> of, Atlas map, ushort seg, ushort node)
         {
             for (int i = 0; i < 40 && w.Exits(node, seg) == 1; i++)
             {
@@ -174,7 +189,7 @@ namespace RoadManager.Roads
                 ushort s = w.At(node, k);
                 if (s == 0 || s == seg || !w.Leaves(s, node)) continue;
                 bool fast = w.Fast(s);
-                var t = fast ? Towns.First(w, of, node, s, null) : Towns.District(w, area, node, s);
+                var t = fast ? Towns.First(w, of, node, s, null, map) : Towns.Beyond(w, map, node, s, Towns.Street);
                 if (t == null) continue;
                 float turn = w.Turn(node, seg, s);
                 if (turn > 30f) f.RightTo ??= t;
@@ -266,15 +281,18 @@ namespace RoadManager.Roads
             }
         }
 
-        /// <summary>길을 보고 채우는 지명 칸(뒤 칸은 로마자). 둘째 지명은 고를 근거가 없어 손으로 적음.</summary>
+        const string Second = " 둘째";
+
+        /// <summary>길을 보고 채우는 지명 칸(뒤 칸은 로마자). 둘째 지명은 그 길의 그다음 분기점 · 나들목.</summary>
         static bool Named(Kind k, FieldDef[] d, int i)
         {
             if (Faces.Stop(k) || k == Kind.JpEnter || d[i].Type != Field.Text || i + 1 >= d.Length || d[i + 1].Type != Field.Roman) return false;
-            return d[i].Name == "지명" && !d[i].Group.EndsWith("둘째") || k == Kind.JpGuide && d[i].Group == "고속도로";
+            return d[i].Name == "지명" || k == Kind.JpGuide && d[i].Group == "고속도로";
         }
 
         static Town To(Kind k, in Found f, string group, bool korean)
         {
+            if (group.EndsWith(Second)) return To(k, f, group.Substring(0, group.Length - Second.Length), korean)?.Then;
             switch (group)
             {
                 case "곧은 쪽": case "곧은 지명": case "직진": return f.ThroughTo;
@@ -396,6 +414,41 @@ namespace RoadManager.Roads
                 if (none) all |= 1 << i;
             }
             return all;
+        }
+
+        /// <summary>자동 채우기가 비워 둔 칸의 까닭(n = 0 ~ 3, 없으면 null).</summary>
+        internal static string Gap(Sign s, int n)
+        {
+            var d = Faces.Defs(s.Kind);
+            bool Auto(int i) => (s.Auto >> i & 1) != 0;
+            if (n == 0)
+            {
+                bool any = false;
+                for (int i = 0; i < d.Length; i++)
+                {
+                    int size = Links.Slot(d, i);
+                    if (size == 0) continue;
+                    any |= Auto(i);
+                    for (int k = 0; k < size; k++)
+                        if (s.Text[i + k].Length > 0) return null;
+                }
+                return any ? "노선 번호: 이 길과 앞길에 그은 노선이 없어요. '노선'에서 그으면 채워져요." : null;
+            }
+            if (n == 1)
+            {
+                bool blank = false;
+                int row = s.To.Length > 0 ? d.Length / s.To.Length : 0, first = Faces.Korean(s.Kind) ? 0 : 1;
+                for (int i = 0; i < d.Length; i++)
+                    blank |= Auto(i) && s.Text[i].Length == 0 && (row > 0 ? i % row == first : d[i].Name == "지명" && Named(s.Kind, d, i) && !d[i].Group.EndsWith(Second));
+                return blank ? "지명: 그쪽 길에서 이름 있는 분기점 · 나들목이나 구역을 못 찾았어요." : null;
+            }
+            if (n == 2)
+            {
+                int key = Places.Key(s.Kind);
+                return key >= 0 && Auto(key) && Places.Blank(s) && !Faces.Stop(s.Kind) ? "분기점 · 나들목 이름: 앞길의 갈림목에 이름이 없어요. '분기점 · 나들목'에서 적으면 채워져요." : null;
+            }
+            // 한 벌로 세운 것은 글을 그 틀에서 정함
+            return s.Set == 0 && (Slots(s.Kind) & ~s.Auto) != 0 ? "직접 적은 칸은 그대로 둬요. 자동 채우기를 누르면 그 칸도 다시 채워요." : null;
         }
 
         /// <summary>새로 세우는 판을 다시 채움: 손댄 표시를 지우고, 다음에 길을 짚을 때 채우게 함.</summary>

@@ -234,9 +234,25 @@ namespace RoadManager.Signs
             return false;
         }
 
+        /// <summary>대중교통 모드에서 외부 연결에 직접 적은 로마자. 이름마다.</summary>
+        static readonly Dictionary<string, string> given = new();
+
+        /// <summary>전광판용 큰 글자(KANA CITY)는 표지처럼 첫 글자만 크게.</summary>
+        internal static void Give(string name, string roman)
+        {
+            roman = roman.Trim();
+            if (roman.Length > Max) roman = roman.Substring(0, Max);
+            if (roman == roman.ToUpperInvariant()) roman = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(roman.ToLowerInvariant());
+            if (roman.Length > 0) given[name.Trim()] = roman;
+            else given.Remove(name.Trim());
+        }
+
+        internal static void Forget() => given.Clear();
+
         /// <summary>이름의 로마자. 한글이나 가나가 없거나 읽을 수 없는 한자가 있으면 빈 글.</summary>
         internal static string Roman(string name, bool korean)
         {
+            if (given.TryGetValue(name.Trim(), out string own)) return own;
             var words = name.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             bool read = false;
             for (int i = 0; i < words.Length; i++)
@@ -266,6 +282,15 @@ namespace RoadManager.Signs
             for (int i = 0; i < words.Length; i++)
                 if (Korean(words[i])) Jp(words[i], out words[i], out _);
             return string.Join("", words);
+        }
+
+        /// <summary>한글 이름이 한자로 다 바뀌지 않고 가타카나가 섞여 나옴.</summary>
+        internal static bool Kanaed(string name)
+        {
+            if (!Korean(name)) return false;
+            foreach (char c in Japanese(name))
+                if (c >= 'ァ' && c <= 'ヺ') return true;
+            return false;
         }
 
         /// <summary>이름을 고쳤을 때의 로마자: 비었거나 저절로 채운 그대로면 새 이름을 따르고, 손으로 적은 것은 둠.</summary>
@@ -305,6 +330,14 @@ namespace RoadManager.Signs
                 if (Japanese(jp[i, 0]) != jp[i, 1] || Roman(jp[i, 0], false) != jp[i, 2]) return jp[i, 0] + " → " + Japanese(jp[i, 0]) + " · " + Roman(jp[i, 0], false);
             // 저절로 채운 것은 따라가고, 손으로 적은 것은 둠
             if (Follow("", "강", "", true) != "Gang" || Follow("강", "강변", "Gang", true) != "Gangbyeon" || Follow("강", "강변", "River", true) != "River" || Follow("강변", "", "Gangbyeon", true) != "") return "로마자 따라가기";
+            var kept = new Dictionary<string, string>(given);
+            Give("가나시", "KANA CITY");
+            string big = Roman("가나시", false);
+            Give("가나시", "");
+            bool gone = Roman("가나시", false) != "Kana City";
+            given.Clear();
+            foreach (var g in kept) given.Add(g.Key, g.Value);
+            if (big != "Kana City" || !gone) return "받은 로마자 " + big;
             var s = Sign.New(Kind.JpGuide);
             s.Text[0] = "도쿄";
             s.Text[1] = "신주쿠";
