@@ -907,7 +907,7 @@ namespace RoadManager.Signs
             {
                 var a = SignModel.Paint(all[i].Plate, Faces.Korean(s.Kind), Mathf.RoundToInt(all[i].Width * k * Draw.S));
                 previewSpots[i] = a.Spots;
-                preview[i] = SignModel.Picture(a, true);
+                preview[i] = SignModel.Picture(a);
             }
         }
 
@@ -1035,7 +1035,7 @@ namespace RoadManager.Signs
         }
     }
 
-    /// <summary>놓은 안내판과 대어 보는 안내판을 프레임마다 그림. 새 모양은 한 프레임에 하나씩 만듦.</summary>
+    /// <summary>놓은 안내판과 대어 보는 안내판을 프레임마다 그림. 새 모양은 한 프레임에 하나씩 만들고, 앞면 그림은 뒤에서 도는 스레드가 칠함.</summary>
     internal static class World
     {
         const float NearDistance = 160f, FarDistance = 1600f, PostDistance = 500f;
@@ -1062,7 +1062,7 @@ namespace RoadManager.Signs
             var eye = cam.transform.position;
             bool built = false;
             foreach (var s in SignSave.All)
-                if (s != Editor.Moving || tool == null || !tool.Placed) One(s, eye, ref built, whole: open);
+                if (s != Editor.Moving || tool == null || !tool.Placed) One(s, eye, ref built, whole: open && s == Editor.Picked); // 고치는 판만 그 자리에서. 모두 그러면 창을 연 채 화면을 옮길 때마다 멈칫함
             for (int i = 0; Editor.Ghost(i, out var ghost); i++)
                 if (ghost != null) One(ghost, eye, ref built, whole: true);
             foreach (var s in Posts.All) One(s, eye, ref built, PostDistance);
@@ -1077,7 +1077,7 @@ namespace RoadManager.Signs
             }
         }
 
-        /// <summary>whole = 한 프레임에 다 만듦(고치는 동안 깜빡이지 않게). 아니면 판을 프레임마다 하나씩.</summary>
+        /// <summary>whole = 한 프레임에 다 만듦(고치는 동안 깜빡이지 않게). 아니면 앞면을 뒤에서 칠하고 다 되면 보임.</summary>
         static void One(Sign s, Vector3 eye, ref bool built, float seen = FarDistance, bool whole = false)
         {
             var at = s.Spot;
@@ -1095,16 +1095,14 @@ namespace RoadManager.Signs
             }
             if (s.Model == null || !s.Model.Ready)
             {
-                if (built) return;
-                built = true;
+                if (built && (whole || s.Model == null)) return;
                 try
                 {
+                    if (whole || s.Model == null) built = true;
                     s.Model ??= SignModel.Build(s);
-                    while (!s.Model.Ready)
-                    {
-                        s.Model.Step(s);
-                        if (!whole) break;
-                    }
+                    Busy();
+                    do s.Model.Step(s, whole);
+                    while (whole && !s.Model.Ready);
                 }
                 catch (Exception e)
                 {

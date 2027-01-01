@@ -31,7 +31,7 @@ namespace RoadManager.Signs
 
     /// <summary>
     /// 도로 전광판: 앞길의 첫 정체 · 날씨 · 재난 대피 · 직접 적은 문구를 재난 → 정체 → 날씨 → 문구 차례로 번갈아 보임.
-    /// 글이 달라질 때만 그림을 새로 그리고, 한 프레임에 한 장만. 메인 스레드 전용.
+    /// 글이 달라질 때만 그림을 새로 그리고, 그리기는 뒤에서 도는 스레드에 맡김. 나머지는 메인 스레드 전용.
     /// </summary>
     internal static class Leds
     {
@@ -177,24 +177,25 @@ namespace RoadManager.Signs
 
         const int Most = 96;
         static readonly Dictionary<string, Shot> shots = new();
-        static int painted;
 
-        /// <summary>화면 그림. 이번 프레임에 이미 한 장 그렸으면 null(다음 프레임에).</summary>
+        /// <summary>점 틈까지 넣은 화면을 올릴 크기로 맞춰 압축.</summary>
+        internal static Baked Bake(Kind kind, Page page)
+        {
+            var v = Matrix(kind, page, out int w, out int h);
+            int wide = SignModel.Up(w), tall = SignModel.Up(h);
+            return new Baked(SignModel.Stretch(v, w, h, wide, tall), wide, tall);
+        }
+
+        /// <summary>화면 그림. 아직 그리는 중이면 null(다음 프레임에 다시 물음).</summary>
         internal static Texture2D Picture(Kind kind, Page page)
         {
             string key = page?.Key ?? "";
             if (!shots.TryGetValue(key, out var s))
             {
-                if (painted == Time.frameCount) return null;
-                painted = Time.frameCount;
+                var b = SignModel.Later(key, () => Bake(page?.Kind ?? kind, page));
+                if (b == null) return null;
                 Trim();
-                var v = Matrix(page?.Kind ?? kind, page, out int w, out int h);
-                var t = new Texture2D(Mathf.NextPowerOfTwo(w), Mathf.NextPowerOfTwo(h), TextureFormat.RGB24, true) { name = "전광판 화면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
-                SignModel.Bands(t, v, w, h);
-                t.Apply(true, false);
-                t.Compress(false);
-                t.Apply(false, true);
-                shots[key] = s = new Shot { Face = t };
+                shots[key] = s = new Shot { Face = b.Texture("전광판 화면") };
             }
             s.Used = Time.frameCount;
             return s.Face;

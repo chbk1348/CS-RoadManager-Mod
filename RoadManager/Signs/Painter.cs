@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 
 namespace RoadManager.Signs
 {
@@ -21,20 +22,23 @@ namespace RoadManager.Signs
         public int Key = -1;
 
         readonly Ttf[] wide, narrow;
-        readonly float px;
+        readonly float px, py;
         float a = 1f, b, c, d = 1f, e, f;
         readonly Stack<float[]> saved = new();
         readonly float[] cover;
 
         /// <param name="wide">지명 글꼴 차례(앞에 없는 글자는 다음 글꼴에서).</param>
         /// <param name="narrow">로마자 · 숫자 글꼴 차례.</param>
-        public Painter(float w, float h, int width, Ttf[] wide, Ttf[] narrow, uint ground)
+        /// <param name="tall">그림 높이(0 = 판 비율대로). 비율과 다르면 위아래로 늘여 칠함.</param>
+        public Painter(float w, float h, int width, Ttf[] wide, Ttf[] narrow, uint ground, int tall = 0)
         {
             W = width;
-            H = Math.Max(1, (int)Math.Round(width * h / w));
+            H = tall > 0 ? tall : Math.Max(1, (int)Math.Round(width * h / w));
             px = width / w;
-            Pixels = spare != null && spare.Length >= W * H ? spare : new uint[W * H];
-            spare = null;
+            py = tall > 0 ? tall / h : px;
+            // 뒤에서 도는 스레드와 메인 스레드가 같은 배열을 집지 않게
+            var old = Interlocked.Exchange(ref spare, null);
+            Pixels = old != null && old.Length >= W * H ? old : new uint[W * H];
             for (int i = 0; i < W * H; i++) Pixels[i] = ground;
             cover = new float[W + 2];
             this.wide = wide;
@@ -46,7 +50,8 @@ namespace RoadManager.Signs
         /// <summary>그림을 다 옮긴 뒤 점 배열을 내놓아 다음 판이 다시 쓰게 함(판마다 1~4MB 라 새로 잡으면 메모리 청소가 잦아짐). 내놓은 뒤에는 Pixels 를 읽지 말 것.</summary>
         public void Done()
         {
-            if (spare == null || spare.Length < Pixels.Length) spare = Pixels;
+            var old = spare;
+            if (old == null || old.Length < Pixels.Length) spare = Pixels;
         }
 
         public static void Forget() => spare = null;
@@ -268,7 +273,7 @@ namespace RoadManager.Signs
                 for (int i = 0, n = s.Count; i < n; i++)
                 {
                     Pt p = s[i], q = s[i + 1 == n ? 0 : i + 1];
-                    float x0 = (a * p.X + c * p.Y + e) * px, y0 = (b * p.X + d * p.Y + f) * px, x1 = (a * q.X + c * q.Y + e) * px, y1 = (b * q.X + d * q.Y + f) * px;
+                    float x0 = (a * p.X + c * p.Y + e) * px, y0 = (b * p.X + d * p.Y + f) * py, x1 = (a * q.X + c * q.Y + e) * px, y1 = (b * q.X + d * q.Y + f) * py;
                     if (y0 == y1) continue;
                     int dir = y0 < y1 ? 1 : -1;
                     if (dir < 0) { float t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }

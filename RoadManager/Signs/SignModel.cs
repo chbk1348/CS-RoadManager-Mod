@@ -25,13 +25,15 @@ namespace RoadManager.Signs
         static Dictionary<string, Part> parts;
         static Material frame;
         static Texture2D skin, flatXys, flatAci, litAci;
-        static Ttf kr, jp, latin;
+        /// <summary>한국 · 일본 · 로마자 글꼴. 뒤에서 도는 스레드도 읽으므로 셋을 한 번에 갈아 끼움.</summary>
+        static Ttf[] fonts;
+        static string fontDir;
 
         // ---------------- 자료
 
         static string Folder(string sub) => Path.Combine(CSModernModBase.Folder() ?? throw new IOException("모드 폴더를 찾지 못함"), sub);
 
-        static bool Load()
+        internal static bool Load()
         {
             if (frame != null) return true;
             Material look = null;
@@ -111,24 +113,26 @@ namespace RoadManager.Signs
             return d;
         }
 
-        static void Fonts()
+        static Ttf[] Fonts()
         {
-            if (kr != null) return;
-            kr = new Ttf(Path.Combine(Folder("Fonts"), "NotoSansKR.ttf"));
-            jp = new Ttf(Path.Combine(Folder("Fonts"), "NotoSansJP.ttf"));
-            latin = new Ttf(Path.Combine(Folder("Fonts"), "BarlowSemiCondensed.ttf"));
+            var f = fonts;
+            if (f != null) return f;
+            string dir = fontDir ??= Folder("Fonts");
+            return fonts = new[] { new Ttf(Path.Combine(dir, "NotoSansKR.ttf")), new Ttf(Path.Combine(dir, "NotoSansJP.ttf")), new Ttf(Path.Combine(dir, "BarlowSemiCondensed.ttf")) };
         }
 
         /// <summary>판을 그릴 때만 쓰는 글꼴 · 점 배열 · 모양 목록을 버림.</summary>
         public static void DropFonts()
         {
-            kr = jp = latin = null;
+            fonts = null;
             scratch = null;
             Painter.Forget();
+            Baked.Forget();
         }
 
         public static void Release()
         {
+            Oven.Clear();
             DropFonts();
             parts = null;
             foreach (var o in new UnityEngine.Object[] { frame, skin, flatXys, flatAci, litAci })
@@ -139,18 +143,38 @@ namespace RoadManager.Signs
 
         // ---------------- 앞면
 
-        public static Painter Paint(Plate p, bool korean, int width)
+        public static Painter Paint(Plate p, bool korean, int width, int tall = 0)
         {
-            Fonts();
-            var a = new Painter(p.W, p.H, width, korean ? new[] { kr, jp } : new[] { jp, kr }, korean ? new[] { latin, kr, jp } : new[] { latin, jp, kr }, p.Ground);
+            var all = Fonts();
+            Ttf kr = all[0], jp = all[1], latin = all[2];
+            var a = new Painter(p.W, p.H, width, korean ? new[] { kr, jp } : new[] { jp, kr }, korean ? new[] { latin, kr, jp } : new[] { latin, jp, kr }, p.Ground, tall);
             p.Draw(a);
             return a;
         }
 
-        public static Texture2D Picture(Painter a, bool keep)
+        /// <summary>길 위에 세울 판의 앞면. 높이도 2의 거듭제곱으로 늘여 칠함.</summary>
+        internal static Baked Bake(Plate p, bool korean, int width)
         {
-            var t = new Texture2D(a.W, keep ? a.H : Pot(a.H), TextureFormat.RGB24, !keep) { name = "안내판 앞면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
-            Fill(t, a, keep);
+            var a = Paint(p, korean, width, Pot((int)Math.Round(width * p.H / p.W)));
+            var b = new Baked(a.Pixels, a.W, a.H) { Spots = a.Spots };
+            a.Done();
+            return b;
+        }
+
+        /// <summary>뒤에서 도는 스레드에 맡김(다 될 때까지 null). 모드 폴더는 여기서 미리 찾아 둠.</summary>
+        internal static Baked Later(object key, Func<Baked> make)
+        {
+            fontDir ??= Folder("Fonts");
+            return Oven.Take(key, Time.frameCount, make);
+        }
+
+        /// <summary>미리보기 그림(보일 크기 그대로).</summary>
+        public static Texture2D Picture(Painter a)
+        {
+            var t = new Texture2D(a.W, a.H, TextureFormat.RGB24, false) { name = "안내판 앞면", wrapMode = TextureWrapMode.Clamp, anisoLevel = 6 };
+            Bands(t, a.Pixels);
+            a.Done();
+            t.Apply(false, false);
             return t;
         }
 
@@ -183,45 +207,35 @@ namespace RoadManager.Signs
             return c;
         }
 
-        public static void Fill(Texture2D t, Painter a, bool keep)
-        {
-            Bands(t, a.Pixels, a.W, a.H);
-            a.Done();
-            t.Apply(!keep, false);
-            if (keep) return;
-            t.Compress(false);
-            t.Apply(false, true);
-        }
-
         /// <summary>가까운 2의 거듭제곱(줄여도 0.83배까지). 압축한 그림은 반씩 줄인 그림들도 4점 단위라야 올라가서, 다른 크기면 멀리서 쓰는 그림이 빠지고 오류가 쌓임.</summary>
         internal static int Pot(int n)
         {
-            int up = 4;
-            while (up < n) up *= 2;
+            int up = Up(n);
             return n <= up * 0.6f ? up / 2 : up;
         }
 
-        /// <summary>점 배열(위 줄부터)을 그림(아래 줄부터) 크기에 맞춰 열여섯 줄씩 옮김. 한꺼번에 옮기면 점마다 4바이트짜리 큰 배열이 한 벌 더 듦.</summary>
-        internal static void Bands(Texture2D t, uint[] px, int w, int h)
+        /// <summary>n 이상인 2의 거듭제곱(4부터).</summary>
+        internal static int Up(int n)
+        {
+            int up = 4;
+            while (up < n) up *= 2;
+            return up;
+        }
+
+        /// <summary>점 배열(위 줄부터)을 그림(아래 줄부터)에 열여섯 줄씩 옮김. 한꺼번에 옮기면 점마다 4바이트짜리 큰 배열이 한 벌 더 듦.</summary>
+        static void Bands(Texture2D t, uint[] px)
         {
             int wide = t.width, tall = t.height;
             Color32[] c = null;
-            var left = new int[wide];
-            var mix = new int[wide];
-            for (int x = 0; x < wide; x++) left[x] = Between(x, wide, w, out mix[x]);
             for (int from = 0; from < tall; from += 16)
             {
                 int n = Mathf.Min(16, tall - from);
                 if (c == null || c.Length != wide * n) c = new Color32[wide * n];
                 for (int y = 0; y < n; y++)
                 {
-                    int top = Between(tall - 1 - from - y, tall, h, out int down) * w, next = down == 0 ? top : top + w;
-                    for (int x = 0, to = y * wide; x < wide; x++)
+                    for (int x = 0, to = y * wide, top = (tall - 1 - from - y) * wide; x < wide; x++)
                     {
-                        int a = left[x], k = mix[x];
-                        uint v = px[top + a];
-                        if (k > 0) v = Blend(v, px[top + a + 1], k);
-                        if (down > 0) v = Blend(v, k > 0 ? Blend(px[next + a], px[next + a + 1], k) : px[next + a], down);
+                        uint v = px[top + x];
                         c[to + x].r = (byte)(v >> 16);
                         c[to + x].g = (byte)(v >> 8);
                         c[to + x].b = (byte)v;
@@ -230,6 +244,28 @@ namespace RoadManager.Signs
                 }
                 t.SetPixels32(0, from, wide, n, c);
             }
+        }
+
+        /// <summary>점 배열을 다른 크기로 늘리거나 줄임(위 줄부터).</summary>
+        internal static uint[] Stretch(uint[] px, int w, int h, int wide, int tall)
+        {
+            var c = new uint[wide * tall];
+            var left = new int[wide];
+            var mix = new int[wide];
+            for (int x = 0; x < wide; x++) left[x] = Between(x, wide, w, out mix[x]);
+            for (int y = 0, to = 0; y < tall; y++)
+            {
+                int top = Between(y, tall, h, out int down) * w, next = down == 0 ? top : top + w;
+                for (int x = 0; x < wide; x++)
+                {
+                    int a = left[x], k = mix[x];
+                    uint v = px[top + a];
+                    if (k > 0) v = Blend(v, px[top + a + 1], k);
+                    if (down > 0) v = Blend(v, k > 0 ? Blend(px[next + a], px[next + a + 1], k) : px[next + a], down);
+                    c[to++] = v;
+                }
+            }
+            return c;
         }
 
         /// <summary>to 점으로 늘리거나 줄인 그림의 i 번째 점이 원래 count 점의 어디인지: 앞 점 번호와 다음 점을 섞는 몫(0~255).</summary>
@@ -823,20 +859,24 @@ namespace RoadManager.Signs
         /// <summary>판의 앞면까지 다 만듦(그 전에는 그리지 않음).</summary>
         public bool Ready => made >= Panels.Length;
 
-        /// <summary>판 하나의 앞면을 만듦. 한꺼번에 만들면 문형 하나에 50ms 넘게 멈춰 프레임마다 하나씩 부름.</summary>
-        public void Step(Sign s)
+        /// <summary>판 하나의 앞면을 만듦. 칠하기는 뒤에서 도는 스레드에 맡기고 다 된 것만 붙이므로 다 될 때까지 프레임마다 부름. whole = 그 자리에서 다 만듦.</summary>
+        public void Step(Sign s, bool whole)
         {
-            ref var p = ref Panels[made++];
+            ref var p = ref Panels[made];
+            var plate = p.Plate;
+            bool kor = Faces.Korean(s.Kind);
+            // 1m 에 점 200개쯤(가까이서 읽히는 만큼)
+            int w = plate.Glow || plate.Deep > 0f ? 64 : Mathf.Clamp(Pot(Mathf.RoundToInt(p.Width * 200f)), 256, 2048);
+            var b = whole ? Bake(plate, kor, w) : Later(plate, () => Bake(plate, kor, w));
+            if (b == null) return;
             var shape = new Shape();
             Sheet(p, true, shape.V, shape.N, shape.U, shape.T);
             p.Mesh = shape.Mesh();
-            // 1m 에 점 200개쯤(가까이서 읽히는 만큼)
-            int w = p.Plate.Glow || p.Plate.Deep > 0f ? 64 : Mathf.Clamp(Pot(Mathf.RoundToInt(p.Width * 200f)), 256, 2048);
-            var a = Paint(p.Plate, Faces.Korean(s.Kind), w);
-            p.Spots = a.Spots;
-            p.Face = Picture(a, false);
+            p.Spots = b.Spots;
+            p.Face = b.Texture("안내판 앞면");
             p.Look = Look(frame, p.Face);
-            if (p.Plate.Glow) p.Look.SetTexture("_ACIMap", litAci);
+            if (plate.Glow) p.Look.SetTexture("_ACIMap", litAci);
+            made++;
         }
 
         /// <summary>가까이 갔을 때 자세한 뼈대를 만듦.</summary>

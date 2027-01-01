@@ -29,6 +29,7 @@ namespace RoadManager
         static readonly CSModernRelease[] Changelog =
         {
             new(Version, "2026-12-29",
+                "[개선] 도시를 열 때와 안내판이 많은 곳으로 화면을 옮길 때 멈칫하던 것을 줄였어요. 안내판과 전광판 그림을 게임 화면과 따로 도는 계산으로 만들어요",
                 "[개선] 고속도로 지도 오버레이: 일본 고속도로 번호 마크를 모따기 3겹 녹색 · 흰색 테두리 디자인으로 바꾸고, 노선 마크와 분기점 · 나들목 표지 크기를 조절할 수 있어요",
                 "[수정] 분기점 · 나들목이나 분리된 고속도로 노선 오버레이를 수정하려고 눌렀을 때 반응이 없던 문제를 고쳤어요",
                 "[신규] 노선에서 고속도로 이름 지정을 누르고 도로를 선택하면 분기점 사이의 구간을 찾아 이름을 붙일 수 있어요",
@@ -205,6 +206,10 @@ namespace RoadManager
         public override void OnLevelLoaded(LoadMode mode)
         {
             if (mode is not (LoadMode.NewGame or LoadMode.LoadGame or LoadMode.NewGameFromScenario)) return;
+            // 부품과 재질을 불러오는 화면에서 미리 읽음(첫 프레임에 읽으면 멈칫함)
+            if (Signs.SignSave.All.Length > 0)
+                try { Signs.SignModel.Load(); }
+                catch (Exception e) { CSModernLog.Exception(e, "안내판 부품 미리 읽기 · 그릴 때 다시 읽음"); }
             host = new GameObject("RoadManager");
             host.AddComponent<Host>();
             Roads.Places.Again();

@@ -22,7 +22,54 @@ namespace RoadManager.Roads
                     int a = Signs.SignModel.Between(i, to, 298, out int next);
                     if (a < 0 || a > 297 || next < 0 || next > 255 || a == 297 && next != 0) return "그림 밖의 점 " + i;
                 }
-            return Signs.SignModel.Blend(0xFFFFFF, 0xFFFFFF, 77) == 0xFFFFFF && Signs.SignModel.Blend(0, 0x804020, 128) == 0x402010 ? null : "색 섞기";
+            return Signs.SignModel.Blend(0xFFFFFF, 0xFFFFFF, 77) == 0xFFFFFF && Signs.SignModel.Blend(0, 0x804020, 128) == 0x402010 ? Squeeze() ?? Waiting() : "색 섞기";
+        }
+
+        /// <summary>압축: 두 끝 색과 점 번호 · 거꾸로 움직이는 색 · 아래 줄부터 · 줄인 그림까지의 길이.</summary>
+        static string Squeeze()
+        {
+            string Four(uint a, uint b, uint c, uint d)
+            {
+                var v = new uint[16];
+                for (int i = 0; i < 16; i++) v[i] = (i % 4) switch { 0 => a, 1 => b, 2 => c, _ => d };
+                var to = new byte[8];
+                Baked.Pack(v, to, 0);
+                return BitConverter.ToString(to);
+            }
+            if (Four(0, 0, 0xFFFFFF, 0xFFFFFF) != "FF-FF-00-00-05-05-05-05" || Four(0, 0x555555, 0xAAAAAA, 0xFFFFFF) != "FF-FF-00-00-2D-2D-2D-2D") return "압축 단계 " + Four(0, 0x555555, 0xAAAAAA, 0xFFFFFF);
+            if (Four(0x0000FF, 0x0000FF, 0xFFFF00, 0xFFFF00) != "E0-FF-1F-00-05-05-05-05") return "압축 색 " + Four(0x0000FF, 0x0000FF, 0xFFFF00, 0xFFFF00);
+            if (Four(0xFF0000, 0xFF0000, 0xFF0000, 0xFF0000) != "00-F8-00-00-00-00-00-00") return "한 색 압축";
+            var px = new uint[32];
+            for (int i = 0; i < 16; i++) px[i] = 0xFFFFFF;
+            var b = new Baked(px, 4, 8);
+            // 4×8 두 덩이(아래 검정 · 위 흰색), 2×4 · 1×2 · 1×1 한 덩이씩
+            return b.Data.Length == 40 && b.Data[0] == 0 && b.Data[8] == 0xFF && Baked.Size(1024, 512) == 349544 && px[0] == 0x808080 ? null : "줄인 그림";
+        }
+
+        /// <summary>뒤에서 만들기: 다 되면 한 번만 내줌 · 찾는 이가 있는 동안은 다른 것이 밀어내지 않음 · 버려진 것은 밀어냄 · 실패는 찾을 때 알림.</summary>
+        static string Waiting()
+        {
+            int made = 0;
+            Baked Make() { made++; return new Baked(new uint[16], 4, 4); }
+            Baked Wait(object key, ref int frame, Func<Baked> make)
+            {
+                for (int i = 0; i < 500; i++)
+                {
+                    var b = Oven.Take(key, frame++, make);
+                    if (b != null) return b;
+                    System.Threading.Thread.Sleep(2);
+                }
+                return null;
+            }
+            Oven.Clear();
+            int at = 10;
+            if (Oven.Take("가", at, Make) != null || Oven.Take("나", at, Make) != null || Wait("가", ref at, Make) == null || made != 1) return "뒤에서 만들기 " + made;
+            if (Wait("나", ref at, Make) == null || made != 2) return "다음 그림 " + made;
+            Oven.Take("다", at, Make);
+            if (Wait("라", ref at, Make) == null) return "버려진 그림이 자리를 차지함";
+            try { Wait("마", ref at, () => throw new FormatException()); return "실패를 삼킴"; }
+            catch (InvalidOperationException) { }
+            return Wait("바", ref at, Make) == null ? "실패한 뒤 멈춤" : null;
         }
 
         internal static string Run() => Pictures() ?? Edges.SelfCheck() ?? Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
