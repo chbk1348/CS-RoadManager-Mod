@@ -9,6 +9,7 @@ namespace RoadManager
 {
     /// <summary>
     /// 도로 차로 소품 가운데 게임 신호등을 우리 모델 둘(팔기둥 · 보행기둥)로 바꿈. 신호 상태는 게임이 소품 색으로 넘기고 게임 신호등 셰이더가 등을 켬(모델의 _ACIMap 이 등 종류를 정함).
+    /// 게임이 고속도로에 세우는 유럽식 파란 표지도 숨김(사용자 결정: 안내판은 직접 세운 것만).
     /// 도로 정보만 바꾸므로 세이브에 남는 것이 없음. 모델: _design/Road-Signal/roadsignal.py. 메인 스레드 전용.
     /// </summary>
     internal static class Signals
@@ -42,6 +43,10 @@ namespace RoadManager
         {
             switch (prop)
             {
+                case "Motorway Sign":
+                case "Motorway Overroad Signs":
+                case "Narrow Motorway Overroad Signs":
+                    return Role.Hide;
                 case "Traffic Light 01":
                 case "Traffic Light European 01":
                 case "Traffic Light 02 Mirror":
@@ -73,7 +78,7 @@ namespace RoadManager
             arm = NewProp("도로 신호등 팔기둥");
             ped = NewProp("도로 신호등 보행기둥");
             Dress();
-            int roads = 0, pulled = 0;
+            int roads = 0, pulled = 0, signs = 0;
             float farthest = 0f;
             string farRoad = null;
             for (uint i = 0, n = (uint)PrefabCollection<NetInfo>.LoadedCount(); i < n; i++)
@@ -87,6 +92,7 @@ namespace RoadManager
                     foreach (var p in lane.m_laneProps.m_props)
                         if (p?.m_finalProp != null)
                         {
+                            if (p.m_finalProp.name.Contains("Motorway")) signs++;
                             float was = Replace(p, RoleOf(p.m_finalProp.name, info.name));
                             if (was > 0f) pulled++;
                             if (was > farthest) { farthest = was; farRoad = info.name; }
@@ -95,7 +101,7 @@ namespace RoadManager
                 if (swaps.Count > before) roads++;
             }
             string far = pulled == 0 ? "" : $" · 교차로에서 먼 {pulled}곳을 {Back:0}m 자리로 당김(가장 먼 것 {farthest:0.#}m, {farRoad})";
-            CSModernLog.Info($"{(Setting.Current.Korean ? "한국형" : "일본형")} 신호등: 도로 {roads}종의 소품 자리 {swaps.Count}곳을 바꿈" + far);
+            CSModernLog.Info($"{(Setting.Current.Korean ? "한국형" : "일본형")} 신호등: 도로 {roads}종의 소품 자리 {swaps.Count}곳을 바꾸거나 숨김(고속도로 기본 표지 {signs}곳)" + far);
         }
 
         /// <summary>돌려주는 값 = 멀리 있어 당겼으면 원래 거리(m), 아니면 0.</summary>
@@ -104,6 +110,7 @@ namespace RoadManager
             if (role == Role.None) return 0f;
             swaps.Add(new Swap { Prop = p, Was = p.m_prop, WasFinal = p.m_finalProp, Angle = p.m_angle, Offset = p.m_segmentOffset, At = p.m_position });
             p.m_prop = p.m_finalProp = role == Role.Hide ? null : role == Role.Ped ? ped : arm;
+            if (role == Role.Hide) return 0f;
             if (role == Role.ArmTurned) p.m_angle += 180f;
             return Pull(ref p.m_segmentOffset, ref p.m_position.z);
         }
@@ -308,6 +315,7 @@ namespace RoadManager
             if (RoleOf("Traffic Light 01", "Basic Road") != Role.Ped || RoleOf("Traffic Light 02", "Basic Road") != Role.Arm || RoleOf("Traffic Light 02", "WideAvenue") != Role.Hide) return "차량등 자리";
             if (RoleOf("Traffic Light Pedestrian", "Basic Road") != Role.ArmTurned || RoleOf("Traffic Light Pedestrian", "Oneway Road") != Role.Ped || RoleOf("Traffic Light Pedestrian European", "Large OneWay") != Role.Ped) return "보행등 자리";
             if (RoleOf("809633246.JPTLsubNormalL_Data", "Basic Road") != Role.Arm || RoleOf("Street Light", "Basic Road") != Role.None) return "다른 소품";
+            if (RoleOf("Motorway Sign", "Highway") != Role.Hide || RoleOf("Narrow Motorway Overroad Signs", "Highway") != Role.Hide) return "고속도로 기본 표지";
             // 끝 · 시작 쪽 모두 당기고, 가까운 것과 교차로 쪽으로 나간 것과 가운데 것은 둠
             float Pulled(float offset, float z)
             {

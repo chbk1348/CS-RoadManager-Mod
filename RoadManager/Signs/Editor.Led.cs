@@ -17,7 +17,8 @@ namespace RoadManager.Signs
 
         static Sign LedDraft => leds[(pane == Pane.FastLed ? 2 : 0) + (japan ? 1 : 0)] ??= Sign.New(Faces.Led(!japan, pane == Pane.FastLed));
 
-        static void LedBody(Sign s, float w)
+        /// <summary>지금 화면을 크게, 번갈아 나올 나머지를 그 옆에. 아래 줄에 직접 적는 문구.</summary>
+        static void LedStage(Sign s, Rect at, Rect strip)
         {
             // 대어 보는 동안에는 옮길 때마다 앞길이 달라짐
             if (Draw.Repaint && Time.realtimeSinceStartup > ledAt)
@@ -25,24 +26,38 @@ namespace RoadManager.Signs
                 ledAt = Time.realtimeSinceStartup + 0.5f;
                 Leds.Look(s);
             }
-            Title(w, "번갈아 보이는 화면");
             var now = Leds.Turn(s);
-            LedPicture(new Rect(Pad, fy, w, 0f), s, now, out float tall);
-            fy += tall + Ux.Step4;
-            if (Draw.Repaint) Draw.Text(new Rect(Pad, fy, w, Ux.LineCaption), now != null ? TopicNames[(int)now.Topic] + " · 지금" : "보일 것이 없어 꺼져 있어요", Ux.FontCaption, Look.PastelInk, true);
-            fy += Ux.LineCaption + Gap;
-            float third = Mathf.Floor((w - Gap * 2f) / 3f), row = 0f;
-            int n = 0;
+            var face = Leds.Face(s.Kind, null);
+            const float Name = Ux.Step4 + Ux.LineCaption;
+            int rest = 0;
+            foreach (var p in s.Pages)
+                if (p != now) rest++;
+            // 나머지는 오른쪽에 세로로: 셋까지 쌓이게 높이를 나눔
+            float shape = face.W / face.H, small = rest == 0 ? 0f : Mathf.Min((at.height / 3f - Name - Gap) * shape, at.width * 0.3f), side = rest == 0 ? 0f : small + Ux.Step24;
+            float wide = Mathf.Min(at.width - side, (at.height - Name) * shape), x = at.x + Mathf.Round((at.width - side - wide) * 0.5f), tall = wide / shape + Name, y = at.y + Mathf.Round((at.height - tall) * 0.5f);
+            LedPicture(new Rect(x, y, wide, 0f), s, now, out tall);
+            if (Draw.Repaint) Draw.Text(new Rect(x, y + tall + Ux.Step4, wide, Ux.LineCaption), now != null ? TopicNames[(int)now.Topic] + " · 지금" : "보일 것이 없어 꺼져 있어요", Ux.FontCaption, Look.PastelInk, true);
+            y = at.y;
             foreach (var p in s.Pages)
             {
                 if (p == now) continue;
-                var r = new Rect(Pad + (third + Gap) * n++, fy, third, 0f);
-                LedPicture(r, s, p, out row);
-                if (Draw.Repaint) Draw.TextFit(new Rect(r.x, fy + row + Ux.Step4, third, Ux.LineCaption), TopicNames[(int)p.Topic], Ux.FontCaption, Pal.InkSub);
+                LedPicture(new Rect(x + wide + Ux.Step24, y, small, 0f), s, p, out float row);
+                if (Draw.Repaint) Draw.TextFit(new Rect(x + wide + Ux.Step24, y + row + Ux.Step4, small, Ux.LineCaption), TopicNames[(int)p.Topic], Ux.FontCaption, Pal.InkSub);
+                y += row + Name + Gap;
             }
-            if (n > 0) fy += row + Ux.Step4 + Ux.LineCaption + Gap;
-            Line(w);
-            Title(w, "보여 줄 것");
+            float label = Label(TopicNames[3]), half = Mathf.Min(220f, (strip.width - label - Gap) * 0.5f);
+            if (Draw.Repaint) Draw.Text(strip, TopicNames[3], Ux.FontBody, Pal.InkTxt, true);
+            for (int i = 0; i < 2; i++)
+            {
+                string was = s.Text[i], text = Textfield.In(new Rect(strip.x + label + (half + Gap) * i, strip.y, half, strip.height), was, Faces.Korean(s.Kind) ? 14 : Faces.Gantry(s.Kind) ? 14 : 7, i == 0 ? "첫 줄" : "둘째 줄", name: "rmLed" + i, font: Ux.FontBody);
+                if (text == was) continue;
+                s.Text[i] = Clean(text);
+                Leds.Look(s);
+            }
+        }
+
+        static void LedTopics(Sign s, float w)
+        {
             for (int i = 0; i < TopicNames.Length; i++)
             {
                 var r = new Rect(Pad, fy, w, Ux.LineBody + Ux.LineCaption);
@@ -58,17 +73,6 @@ namespace RoadManager.Signs
                 s.Show ^= (byte)(1 << i);
                 Leds.Look(s);
             }
-            float half = (w - Gap) * 0.5f;
-            for (int i = 0; i < 2; i++)
-            {
-                string was = s.Text[i], text = Textfield.In(new Rect(Pad + (half + Gap) * i, fy, half, FieldH), was, Faces.Korean(s.Kind) ? 14 : Faces.Gantry(s.Kind) ? 14 : 7, i == 0 ? "첫 줄" : "둘째 줄", name: "rmLed" + i, font: Ux.FontBody);
-                if (text == was) continue;
-                s.Text[i] = Clean(text);
-                Leds.Look(s);
-            }
-            fy += FieldH + Gap;
-            Line(w);
-            Stepper.In(Labelled("화면 바뀌는 시간", w), s.Period + "초", () => s.Period--, () => s.Period++, canMinus: s.Period > 2, canPlus: s.Period < 15);
         }
 
         /// <summary>화면 그림을 폭에 맞춰. tall = 차지한 높이.</summary>

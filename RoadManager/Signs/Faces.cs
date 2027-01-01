@@ -114,8 +114,10 @@ namespace RoadManager.Signs
 
         static readonly FieldDef[] jpMiles =
         {
-            No("첫 줄", "71"), T("첫 줄", "지명", "緑台"), R("첫 줄", "Midoridai"), To("첫 줄"), No("둘째 줄", "72"), T("둘째 줄", "지명", "川辺"), R("둘째 줄", "Kawabe"), To("둘째 줄"),
-            No("셋째 줄", "E6"), T("셋째 줄", "지명", "北港JCT."), R("셋째 줄", "Kitako"), To("셋째 줄"),
+            // 분기점 줄은 번호 · 노선 이름에 갈아탈 고속도로를 적음(기준 ref/일본-고속도로-안내-순서.png)
+            No("첫 줄", "71"), T("첫 줄", "노선 이름", ""), R("첫 줄", ""), T("첫 줄", "지명", "緑台"), R("첫 줄", "Midoridai"), To("첫 줄"),
+            No("둘째 줄", "72"), T("둘째 줄", "노선 이름", ""), R("둘째 줄", ""), T("둘째 줄", "지명", "川辺"), R("둘째 줄", "Kawabe"), To("둘째 줄"),
+            No("셋째 줄", "E6"), T("셋째 줄", "노선 이름", "東海岸道"), R("셋째 줄", "TOKAIGAN EXP"), T("셋째 줄", "지명", "北港JCT."), R("셋째 줄", "Kitako"), To("셋째 줄"),
         };
 
         static readonly FieldDef[] post = { No("", "") }, krOut = { No("나들목", "7") };
@@ -236,6 +238,12 @@ namespace RoadManager.Signs
 
         /// <summary>목적지까지 거리를 적는 줄 수.</summary>
         public static int Rows(Kind k) => Miles(k) ? 3 : 0;
+
+        /// <summary>이정표 한 줄에서 지명 칸의 자리(일본은 번호 · 노선 이름 · 로마자 다음).</summary>
+        public static int NameAt(Kind k) => k == Kind.JpMiles ? 3 : 0;
+
+        /// <summary>나가는 쪽이 왼쪽인지에 따라 모양이 달라지는 판.</summary>
+        public static bool Sided(Kind k) => Gore(k) || k is Kind.KrAhead or Kind.KrFork or Kind.KrRest or Kind.KrOut;
 
         public static bool Gantry(Kind k) => k is Kind.KrGantry or Kind.JpGantry or Kind.KrLedGantry or Kind.JpLedGantry;
 
@@ -617,14 +625,15 @@ namespace RoadManager.Signs
             p.Key = -1;
         }
 
-        /// <summary>423-5 나가는 곳(갈라지는 끝에 낮게 섬).</summary>
-        public static Plate KrOut(string[] f) => Board(300f, 120f, KrGreen, 2.4f, 8f, p =>
+        /// <summary>423-5 나가는 곳(갈라지는 끝에 낮게 섬). left = 왼쪽으로 나감(화살표와 번호의 자리를 바꿈).</summary>
+        public static Plate KrOut(string[] f, bool left) => Board(300f, 120f, KrGreen, 2.4f, 8f, p =>
         {
-            p.Rect(9f, 9f, 70f, 102f, Ink);
-            Txt(p, f, 0, 44f, 76f, 46f, 0, 58f, true);
-            p.Text(92f, 52f, 36f, "나가는 곳", W, -1, 146f);
-            p.Text(92f, 98f, 36f, "Exit", W, -1, 0f, true);
-            Arrow(p, ExitArrow, 256f, 96f, 42f, 45f);
+            float x = left ? 66f : 92f;
+            p.Rect(left ? 221f : 9f, 9f, 70f, 102f, Ink);
+            Txt(p, f, 0, left ? 256f : 44f, 76f, 46f, 0, 58f, true);
+            p.Text(x, 52f, 36f, "나가는 곳", W, -1, 146f);
+            p.Text(x, 98f, 36f, "Exit", W, -1, 0f, true);
+            Arrow(p, ExitArrow, left ? 44f : 256f, 96f, 42f, left ? -45f : 45f);
         });
 
         /// <summary>425-4 진입부: 지명 하나나 둘, 아래에 들어가는 쪽 화살표.</summary>
@@ -644,7 +653,6 @@ namespace RoadManager.Signs
             Arrow(p, ExitArrow, l ? 64f : 184f, 186f, 62f, l ? -45f : 45f);
         });
 
-        /// <summary>425 차로 지정:
         /// <summary>425 차로 지정: 차로 수만큼 아래 화살표.</summary>
         public static Plate KrLane(string[] f, int lanes)
         {
@@ -669,14 +677,15 @@ namespace RoadManager.Signs
             });
         }
 
-        /// <summary>422 출구점 · 출구 예고(dist 가 있으면). at = 노선 종류 칸 번호, side = 방향 칸(분기점 422-5B, 없으면 -1), two = 둘째 지명 칸이 있음(적으면 판이 넓어짐).</summary>
-        public static Plate KrExit(string[] f, int at, bool two, string dist, int side = -1)
+        /// <summary>422 출구점 · 출구 예고(dist 가 있으면). at = 노선 종류 칸 번호, side = 방향 칸(분기점 422-5B, 없으면 -1), two = 둘째 지명 칸이 있음(적으면 판이 넓어짐), left = 왼쪽으로 나감(화살표가 왼쪽, 글이 오른쪽).</summary>
+        public static Plate KrExit(string[] f, int at, bool two, string dist, bool left, int side = -1)
         {
             two = two && f[at + 4].Length > 0;
             float w = two ? 410f : 300f;
             return Board(w, 186f, KrGreen, two ? 6.3f : 4.6f, 8f, p =>
             {
                 float y = side >= 0 && f[side].Length > 0 ? 104f : 96f;
+                p.Push(left ? two ? 100f : 74f : 0f, 0f);
                 KrRoute(p, f, at, at + 1, 56f, y, KrMark(f, at, 66f));
                 if (side >= 0) KrSide(p, f, side, 56f, y, 66f);
                 if (two)
@@ -689,9 +698,11 @@ namespace RoadManager.Signs
                     Txt(p, f, at + 2, 102f, 88f, 46f, -1, 108f);
                     Txt(p, f, at + 3, 102f, 134f, 36f, -1, 112f, true);
                 }
-                if (dist.Length == 0) { Arrow(p, ExitArrow, w - 66f, 112f, 66f, 45f); return; }
-                Arrow(p, ExitArrow, w - 62f, 92f, 62f, 45f);
-                p.Text(w - 20f, 164f, 28f, dist, W, 1, 84f, true);
+                p.Pop();
+                float turn = left ? -45f : 45f;
+                if (dist.Length == 0) { Arrow(p, ExitArrow, left ? 66f : w - 66f, 112f, 66f, turn); return; }
+                Arrow(p, ExitArrow, left ? 62f : w - 62f, 92f, 62f, turn);
+                p.Text(left ? 20f : w - 20f, 164f, 28f, dist, W, left ? -1 : 1, 84f, true);
             });
         }
 
@@ -862,7 +873,7 @@ namespace RoadManager.Signs
         }
 
         /// <summary>한국 휴게소 예고. 거리가 없으면(들어가는 곳 앞) 화살표.</summary>
-        public static Plate KrRest(string[] f, string dist)
+        public static Plate KrRest(string[] f, string dist, bool left)
         {
             if (f[2] == "t") return Board(242f, 150f, KrBlue, 2.42f, 8f, p =>
             {
@@ -873,7 +884,7 @@ namespace RoadManager.Signs
                 p.Rect(29f, 84f, 18f, 17f, W);
                 p.Rect(73f, 84f, 18f, 17f, W);
                 Txt(p, f, 0, 95f, 136f, 24f, 0, 140f);
-                Arrow(p, ExitArrow, dist.Length > 0 ? 200f : 196f, dist.Length > 0 ? 114f : 134f, dist.Length > 0 ? 24f : 36f, 45f);
+                Arrow(p, ExitArrow, left ? dist.Length > 0 ? 217f : 222f : dist.Length > 0 ? 200f : 196f, dist.Length > 0 ? 114f : 134f, dist.Length > 0 ? 24f : 36f, left ? -45f : 45f);
                 p.Text(202f, 137f, 20f, dist, W, 0, 62f);
             });
             return new Plate
@@ -888,9 +899,9 @@ namespace RoadManager.Signs
                     float step = n > 3 ? 88f : 131f;
                     for (int i = 0; i < n; i++) Shop(p, f[2][i], 200f + (i - (n - 1) * 0.5f) * step, 40f, 1f, KrBlue, true);
                     p.Key = -1;
-                    KrLine(p, f, 0, 30f, 256f, 48f, 210f);
+                    KrLine(p, f, 0, left && dist.Length == 0 ? 120f : 30f, 256f, 48f, 210f);
                     if (dist.Length > 0) p.Text(370f, 256f, 48f, dist, W, 1, 120f);
-                    else Arrow(p, ExitArrow, 338f, 262f, 50f, 45f);
+                    else Arrow(p, ExitArrow, left ? 62f : 338f, 262f, 50f, left ? -45f : 45f);
                     p.Key = -1;
                 },
             };
@@ -1049,7 +1060,6 @@ namespace RoadManager.Signs
             },
         };
 
-        /// <summary>분기점 예고: 갈라지는 길 그림과
         /// <summary>분기점 예고: 갈라지는 길 그림과 분기점까지 거리.</summary>
         public static Plate JpAhead(string[] f, string dist) => Board(328f, 388f, JpGreen, 3.6f, 14f, p =>
         {
@@ -1082,19 +1092,25 @@ namespace RoadManager.Signs
             Txt(p, f, 13, 164f, 372f, 14f, 0, 220f);
         });
 
-        /// <summary>거리표 한 장(줄마다 판이 따로).</summary>
-        public static Plate JpMile(string[] f, int row, int distance) => Board(380f, 64f, JpGreen, 3.8f, 7f, p =>
+        /// <summary>거리표 한 장(줄마다 판이 따로). 노선 이름을 적은 줄은 번호 자리에 노선 표시가 들어가고 판이 넓어짐.</summary>
+        public static Plate JpMile(string[] f, int row, int distance)
         {
-            int i = row * 4;
-            float x = f[i].Length > 0 ? 82f : 16f;
-            if (f[i].Length > 0)
+            int i = row * 6;
+            bool road = f[i + 1].Length + f[i + 2].Length > 0;
+            float w = road ? 440f : 380f;
+            return Board(w, 64f, JpGreen, w / 100f, 7f, p =>
+        {
+            float x = road ? 164f : f[i].Length > 0 ? 82f : 16f;
+            if (road) JpMark(p, f, i, 12f, 10f, 140f);
+            else if (f[i].Length > 0)
             {
                 p.Rect(12f, 13f, 60f, 38f, W, 3f);
                 Txt(p, f, i, 42f, 43f, 31f, 0, 50f, false, JpGreen);
             }
-            Txt(p, f, i + 1, x, 36f, 29f, -1, 258f - x);
-            Txt(p, f, i + 2, x, 55f, 15f, -1, 258f - x);
-            p.Text(364f, 42f, 30f, Sign.Far(distance), W, 1, 98f);
-        });
+            Txt(p, f, i + 3, x, 36f, 29f, -1, w - 122f - x);
+            Txt(p, f, i + 4, x, 55f, 15f, -1, w - 122f - x);
+            p.Text(w - 16f, 42f, 30f, Sign.Far(distance), W, 1, 98f);
+            });
+        }
     }
 }

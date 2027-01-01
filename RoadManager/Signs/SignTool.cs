@@ -504,6 +504,7 @@ namespace RoadManager.Signs
             s.Lanes = lanes;
             s.Distance = Ahead(s, id, mid, forward != inverted);
             Route.Fill(s, id, mid, forward != inverted);
+            s.ExitLeft = Faces.Sided(s.Kind) && Bundle.LeftExit(s, id, forward != inverted);
             bool high = Faces.Gantry(s.Kind);
             edgeA = mid + right * (side * near.Edge) - dir * 5f;
             edgeB = edgeA + dir * 10f;

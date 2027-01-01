@@ -157,26 +157,10 @@ namespace RoadManager.Signs
             }
         }
 
-        // ---------------- 판
+        // ---------------- 세울 곳
 
-        static void SetBody(float w)
+        static void SetSites(float w)
         {
-            Note(w, gate ? "고속도로로 들어가는 길을 누르면 자리를 잡아요." : "갈라지는 곳을 누르면 적힌 거리만큼 앞에 서요. 나들목과 분기점 모두 돼요.");
-            Segmented.In(new Rect(Pad, fy, w, FieldH), Countries, japan ? 1 : 0, out int c, true);
-            if (c >= 0 && c == 1 != japan) Switched(() => japan = c == 1);
-            fy += FieldH + Ux.Step16;
-            Rows(SetForm, w);
-            if (japan) Small(w, InJapanese);
-            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "자동 채우기", Tone.Neutral, default, default))
-            {
-                GUIUtility.keyboardControl = 0;
-                Numbers.Again(SetForm);
-                if (sites.Length > 0) Arrange();
-                else Toast.Show("지도에서 자리를 누르면 채워져요", ToastKind.Info);
-            }
-            fy += Ux.BtnH + Gap;
-            Line(w);
-            Title(w, "세울 곳");
             int n = 0;
             if (sites.Length == 0) Small(w, gate ? "지도에서 일반도로와 고속도로를 잇는 연결로를 누르세요." : "지도에서 고속도로가 갈라지는 곳을 누르세요.");
             foreach (var s in sites)
@@ -188,7 +172,7 @@ namespace RoadManager.Signs
                 if (Draw.Repaint)
                 {
                     Draw.TextFit(new Rect(r.x, r.y, w * 0.5f, r.height), s.No + " " + s.Name, Ux.FontBody, can ? Pal.InkTxt : Pal.InkSub);
-                    Draw.TextFit(new Rect(r.x + w * 0.4f, r.y, w * 0.6f - Ux.SwitchW - Ux.Step12, r.height), can ? s.Where : s.Why, Ux.FontBody, Pal.InkSub, false, TextAnchor.MiddleRight);
+                    Draw.TextFit(new Rect(r.x + w * 0.4f, r.y, w * 0.6f - Ux.SwitchW - Ux.Step12, r.height), can ? s.Where : s.Why, Ux.FontCaption, Pal.InkSub, false, TextAnchor.MiddleRight);
                 }
                 if (Switch.In(Switch.At(r), on, can)) off[FormAt, s.No] = on;
             }

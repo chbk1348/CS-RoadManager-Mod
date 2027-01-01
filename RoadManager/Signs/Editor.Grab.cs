@@ -43,6 +43,7 @@ namespace RoadManager.Signs
             if (grip == Grip.None) return false;
             if (Adjusting != held || !Input.GetMouseButton(0))
             {
+                if (grip == Grip.Move && !slid && Adjusting == held) Touch(cam, held);
                 grip = Grip.None;
                 return false;
             }
@@ -224,18 +225,22 @@ namespace RoadManager.Signs
 
         static void Adjust(Sign s, float w)
         {
-            Note(w, "지도에서 안내판을 끌면 옮겨지고, 둘레의 회전판을 끌면 돌아가요.");
-            Measured(w, "회전", Way(s.Turn, "왼쪽 ", "오른쪽 ", "0", "도"));
-            Measured(w, "자리", Way(s.Shift.x, "왼쪽 ", "오른쪽 ", "0.0", "m") + " · " + Way(s.Shift.z, "뒤 ", "앞 ", "0.0", "m"));
+            Fact(w, "회전", Way(s.Turn, "왼쪽 ", "오른쪽 ", "0", "도"));
+            Fact(w, "자리", Way(s.Shift.x, "왼쪽 ", "오른쪽 ", "0.0", "m") + " · " + Way(s.Shift.z, "뒤 ", "앞 ", "0.0", "m"));
             void Lift(float by) => s.Shift.y = Mathf.Clamp(Mathf.Round((s.Shift.y + by) * 10f) / 10f, -Tallest, Tallest);
-            Stepper.In(Labelled("높이", w), Way(s.Shift.y, "-", "+", "0.0", "m"), () => Lift(-0.1f), () => Lift(0.1f), "낮추기", "높이기", canMinus: s.Shift.y > -Tallest, canPlus: s.Shift.y < Tallest);
+            Stepper.In(Capped("높이", w), Way(s.Shift.y, "-", "+", "0.0", "m"), () => Lift(-0.1f), () => Lift(0.1f), "낮추기", "높이기", canMinus: s.Shift.y > -Tallest, canPlus: s.Shift.y < Tallest);
+        }
+
+        static void Settle(Sign s, float w)
+        {
+            fy += Gap;
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "처음 자리로", Tone.Neutral, default, default, enabled: s.Turn != 0f || s.Shift != Vector3.zero))
             {
                 s.Turn = 0f;
                 s.Shift = Vector3.zero;
             }
             fy += Ux.BtnH + Gap;
-            Line(w);
+            Small(w, "지도에서 안내판을 끌면 옮겨지고, 둘레의 회전판을 끌면 돌아가요.");
         }
     }
 }

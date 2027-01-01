@@ -29,8 +29,8 @@ namespace RoadManager.Roads
     /// <summary>길을 앞으로 따라가며 지명 찾기: 고속도로는 다음 분기점 · 나들목, 일반도로는 다음 구역. 게임 밖에서도 검사.</summary>
     internal static class Towns
     {
-        /// <summary>앞의 분기점 · 나들목과 그 갈림목.</summary>
-        internal struct Stop { public Place Place; public ushort Node; }
+        /// <summary>앞의 분기점 · 나들목과 그 갈림목, 거기로 들어오는 구간.</summary>
+        internal struct Stop { public Place Place; public ushort Node, Seg; }
 
         /// <summary>앞으로 찾아 볼 거리(m): 고속도로 · 일반도로.</summary>
         const float Far = 30000f;
@@ -51,7 +51,7 @@ namespace RoadManager.Roads
                 {
                     var p = of(node);
                     // 지난 곳을 또 만나면(고리 길) 넣지 않음
-                    if (p != null && p != skip && p.Name.Trim() != skip?.Name.Trim() && p.Kind is PlaceKind.Jct or PlaceKind.Ic && p.Name.Trim().Length > 0 && !all.Exists(s => s.Place == p)) all.Add(new Stop { Place = p, Node = node });
+                    if (p != null && p != skip && p.Name.Trim() != skip?.Name.Trim() && p.Kind is PlaceKind.Jct or PlaceKind.Ic && p.Name.Trim().Length > 0 && !all.Exists(s => s.Place == p)) all.Add(new Stop { Place = p, Node = node, Seg = seg });
                 }
                 seg = w.Next(node, seg);
                 if (seg == 0) break;

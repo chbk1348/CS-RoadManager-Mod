@@ -51,26 +51,38 @@ namespace RoadManager.Signs
             return icons[key] = SignModel.Clear(Faces.Icon(m), !m.Japan, px);
         }
 
-        static void NoticeBody(Sign s, float w)
+        static void NoticeShape(Sign s, float w)
         {
-            const int Cols = 6;
-            bool jp = !Faces.Korean(s.Kind);
             var now = NoticeArt.Find(s.Text[0]);
             if (noticeOf != s)
             {
                 noticeOf = s;
                 noticeGroup = now.Group;
             }
-            Measured(w, "고른 표지", now.Name);
-            Segmented.In(new Rect(Pad, fy, w, FieldH), NoticeGroups, noticeGroup, out int g, true);
-            if (g >= 0) noticeGroup = g;
-            fy += FieldH + Ux.Step12;
-            float each = Mathf.Floor((w - Ux.Step4 * (Cols - 1)) / Cols), size = each - Ux.Step16;
+            Segmented.In(Capped("종류", w), NoticeGroups, noticeGroup, out int g, true);
+            if (g >= 0 && g != noticeGroup)
+            {
+                noticeGroup = g;
+                ScrollArea.Reset("rmMarks");
+            }
+            Small(w, "고른 표지: " + now.Name);
+        }
+
+        /// <summary>표지 도안을 창 가운데에 펼침.</summary>
+        static void NoticeMarks(Rect view)
+        {
+            var s = Current;
+            const float Cell = 76f;
+            float w = view.width - Pad * 2f;
+            int cols = Mathf.Max(1, Mathf.FloorToInt((w + Ux.Step4) / (Cell + Ux.Step4)));
+            bool jp = !Faces.Korean(s.Kind);
+            var now = NoticeArt.Find(s.Text[0]);
+            float each = Mathf.Floor((w - Ux.Step4 * (cols - 1)) / cols), size = Cell - Ux.Step16;
             int n = 0;
             foreach (var m in NoticeArt.All)
             {
                 if (m.Japan != jp || m.Group != noticeGroup) continue;
-                var r = new Rect(Pad + n % Cols * (each + Ux.Step4), fy + n / Cols * (each + Ux.Step4), each, each);
+                var r = new Rect(Pad + n % cols * (each + Ux.Step4), Pad + n / cols * (Cell + Ux.Step4), each, Cell);
                 n++;
                 bool on = m == now;
                 var mark = m;
@@ -79,7 +91,7 @@ namespace RoadManager.Signs
                 listFrom = null;
                 Changed();
             }
-            fy += Mathf.Ceil(n / (float)Cols) * (each + Ux.Step4) + Gap;
+            if (Draw.Repaint) markH = Mathf.Ceil(n / (float)cols) * (Cell + Ux.Step4) + Pad * 2f;
         }
 
         static void Pictured(Rect r, Mark m, float size)
@@ -97,7 +109,7 @@ namespace RoadManager.Signs
         static bool StreetShape(float w)
         {
             if (pane != Pane.Street || japan) return false;
-            Segmented.In(Labelled("모양", w), StreetShapes, streetShape, out int k, true);
+            Segmented.In(Capped("모양", w), StreetShapes, streetShape, out int k, true);
             if (k < 0 || k == streetShape) return false;
             streetShape = k;
             Show(pane);

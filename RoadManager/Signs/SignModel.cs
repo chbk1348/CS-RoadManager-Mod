@@ -145,11 +145,11 @@ namespace RoadManager.Signs
 
         // ---------------- 앞면
 
-        public static Painter Paint(Plate p, bool korean, int width, int tall = 0)
+        public static Painter Paint(Plate p, bool korean, int width, int tall = 0, int faint = 0)
         {
             var all = Fonts();
             Ttf kr = all[0], jp = all[1], latin = all[2];
-            var a = new Painter(p.W, p.H, width, korean ? new[] { kr, jp } : new[] { jp, kr }, korean ? new[] { latin, kr, jp } : new[] { latin, jp, kr }, p.Ground, tall);
+            var a = new Painter(p.W, p.H, width, korean ? new[] { kr, jp } : new[] { jp, kr }, korean ? new[] { latin, kr, jp } : new[] { latin, jp, kr }, p.Ground, tall) { Faint = faint };
             p.Draw(a);
             return a;
         }
@@ -295,7 +295,7 @@ namespace RoadManager.Signs
             if (Faces.Post(s.Kind)) return new[] { new Panel { Plate = Faces.Post(s.Text[0], Faces.Korean(s.Kind)), Width = 0.6f, Y = 1.1f, Z = -0.065f } };
             if (s.Kind == Kind.KrOut)
             {
-                var p = Faces.KrOut(s.Text);
+                var p = Faces.KrOut(s.Text, s.ExitLeft);
                 return new[] { new Panel { Plate = p, Width = p.Meters, Y = 1.5f + Lift(s), Z = -0.1f } };
             }
             if (Faces.Small(s.Kind))
@@ -328,23 +328,24 @@ namespace RoadManager.Signs
                 lane = (laneR - laneL) * 0.5f;
                 outer = 1;
             }
-            float cut = s.Left ? laneL + outer * lane : laneR - outer * lane;
+            bool left = s.ExitLeft;
+            float cut = left ? laneL + outer * lane : laneR - outer * lane;
             if (outer > 0 || exit && !through)
             {
-                float from = s.Left ? laneL : cut, to = s.Left ? cut : laneR;
-                if (kor && to - from < 4.6f) { if (s.Left) from = Mathf.Max(from - 1f, s.PostL + 0.3f); else to = Mathf.Min(to + 1f, s.PostR - 0.3f); } // 갓길 위까지, 기둥 안에서
-                var p = Hang(kor ? Faces.KrExit(f, 7, false, s.DistanceText, 11) : Faces.JpGore(f, !s.Left), from, to);
+                float from = left ? laneL : cut, to = left ? cut : laneR;
+                if (kor && to - from < 4.6f) { if (left) from = Mathf.Max(from - 1f, s.PostL + 0.3f); else to = Mathf.Min(to + 1f, s.PostR - 0.3f); } // 갓길 위까지, 기둥 안에서
+                var p = Hang(kor ? Faces.KrExit(f, 7, false, s.DistanceText, left, 11) : Faces.JpGore(f, !left), from, to);
                 list.Add(p);
                 if (kor && (f[5].Length > 0 || f[6].Length > 0))
                 {
                     var t = Faces.KrTag(f, 5);
                     float tw = p.Width * t.W / 300f;
-                    list.Add(new Panel { Plate = t, Width = tw, X = p.X + (p.Width - tw) * 0.5f, Y = p.Y + p.Plate.Tall(p.Width) + 0.07f, Z = p.Z });
+                    list.Add(new Panel { Plate = t, Width = tw, X = p.X + (p.Width - tw) * (left ? -0.5f : 0.5f), Y = p.Y + p.Plate.Tall(p.Width) + 0.07f, Z = p.Z });
                 }
             }
             if (through || !exit)
             {
-                float from = s.Left ? cut : laneL, to = s.Left ? laneR : cut;
+                float from = left ? cut : laneL, to = left ? laneR : cut;
                 int n = Mathf.Clamp(s.Lanes - outer, 1, 6);
                 list.Add(Hang(kor ? Faces.KrLane(f, n) : Faces.JpThrough(f), from, to, kor ? n * 3.6f : float.MaxValue));
             }
@@ -435,20 +436,20 @@ namespace RoadManager.Signs
                 case Kind.JpAhead: Put(Faces.JpAhead(f, s.DistanceText)); break;
                 case Kind.KrEntry: Put(Faces.KrEntry(f)); break;
                 case Kind.JpEnter: Put(Faces.JpEnter(f)); break;
-                case Kind.KrOut: Put(Faces.KrOut(f)); break;
+                case Kind.KrOut: Put(Faces.KrOut(f, s.ExitLeft)); break;
                 case Kind.KrExitPole:
-                    Put(Faces.KrExit(f, 7, false, s.DistanceText, 11));
+                    Put(Faces.KrExit(f, 7, false, s.DistanceText, s.ExitLeft, 11));
                     if (f[5].Length > 0 || f[6].Length > 0) Put(Faces.KrTag(f, 5));
                     break;
                 case Kind.JpExitPole:
-                    Put(Faces.JpGore(f, !s.Left));
+                    Put(Faces.JpGore(f, !s.ExitLeft));
                     if (f[12].Length > 0 || f[13].Length > 0) Put(Faces.JpTag(f, s.DistanceText));
                     break;
                 case Kind.KrFork:
                     Put(Faces.KrFork(f, s.DistanceText));
                     if (f[10].Length > 0 || f[11].Length > 0) Put(Faces.KrTag(f, 10));
                     break;
-                case Kind.KrRest: Put(Faces.KrRest(f, s.DistanceText)); break;
+                case Kind.KrRest: Put(Faces.KrRest(f, s.DistanceText, s.ExitLeft)); break;
                 case Kind.JpRest:
                     Put(Faces.JpRestName(f, s.DistanceText));
                     Put(Faces.JpRest(f));
@@ -459,12 +460,25 @@ namespace RoadManager.Signs
                 case Kind.KrRoads: Put(Faces.KrRoads(f)); break;
                 case Kind.KrMiles: Put(Faces.KrMiles(f, s.To)); break;
                 case Kind.KrAhead:
-                    Put(Faces.KrExit(f, 0, true, s.DistanceText));
+                    Put(Faces.KrExit(f, 0, true, s.DistanceText, s.ExitLeft));
                     if (f[6].Length > 0 || f[7].Length > 0) Put(Faces.KrTag(f, 6));
                     break;
                 default:
                     for (int i = s.To.Length - 1; i >= 0; i--)
-                        if (f[i * 4 + 1].Length > 0 || i == 0 && list.Count == 0) Put(Faces.JpMile(f, i, s.To[i].Distance));
+                        if (f[i * 6 + 3].Length > 0 || i == 0 && list.Count == 0) list.Add(new Panel { Plate = Faces.JpMile(f, i, s.To[i].Distance), Z = -0.30f });
+                    // 노선 이름이 있는 줄만 넓고, 기둥에서 먼 쪽 끝을 맞춤
+                    float most = 0f;
+                    foreach (var p in list) most = Mathf.Max(most, p.Plate.Meters);
+                    scale = Mathf.Min(most, room) / most;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var p = list[i];
+                        p.Width = p.Plate.Meters * scale;
+                        p.X = (most * scale - p.Width * 0.5f + SignTool.PanelGap) * (s.Left ? 1f : -1f);
+                        p.Y = y;
+                        y += p.Plate.Tall(p.Width) + 0.05f * scale;
+                        list[i] = p;
+                    }
                     break;
             }
             return list.ToArray();
@@ -847,7 +861,7 @@ namespace RoadManager.Signs
             return !rough && shape.V.Count > 65000 ? Frame(s, panels, true, shape) : shape;
         }
 
-        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.Reach(false), s.Reach(true) };
+        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.Reach(false), s.Reach(true), s.ExitLeft ? 1f : 0f };
 
         /// <summary>목적지까지 잰 거리들을 한 값으로(하나라도 바뀌면 달라짐).</summary>
         static float Miles(Sign s)
@@ -859,7 +873,7 @@ namespace RoadManager.Signs
 
         public bool Fits(Sign s)
         {
-            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.Reach(false), 0.05f) && Same(14, s.Reach(true), 0.05f);
+            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.Reach(false), 0.05f) && Same(14, s.Reach(true), 0.05f) && Same(15, s.ExitLeft ? 1f : 0f);
         }
 
         bool Same(int i, float v, float slack = 0.01f) => Mathf.Abs(shape[i] - v) <= slack;

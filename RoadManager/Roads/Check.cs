@@ -372,7 +372,7 @@ namespace RoadManager.Roads
             foreach (var kind in new[] { Kind.KrMiles, Kind.JpMiles })
             {
                 var miles = Sign.New(kind);
-                int name = kind == Kind.KrMiles ? 0 : 1, size = kind == Kind.KrMiles ? 3 : 4;
+                int name = Faces.NameAt(kind), size = kind == Kind.KrMiles ? 3 : 6;
                 if (!Numbers.Rows(miles, ahead, walk.Pos, true, false) || miles.Text[name] != "가람" || !miles.Text[size + name].StartsWith("나루") || miles.To[2].Set || miles.To[1].At != nodes[6].m_position || Numbers.Rows(miles, ahead, walk.Pos, true, false)) return "이정표 채우기 " + string.Join("|", miles.Text);
                 miles.Text[name] = "손글씨";
                 Numbers.Untie(miles, name + 1);
@@ -527,11 +527,28 @@ namespace RoadManager.Roads
             if (got.Auto != s.Auto || s.Auto != All) return "저절로 채울 칸 " + got.Auto;
             foreach (int cut in new[] { 0, 4, 12, 13, 32, 38 })
             {
-                var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - 20 - cut)));
+                var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - 21 - cut)));
                 if (cut < 38 && old.Auto != All) return "옛 저장의 저절로 채울 칸 " + old.Auto;
                 if (cut == 0) continue;
                 if (old.Set != 0 || old.Goal.Set || old.Text[6] != "南道" || old.Link[5] != (cut < 38 ? 5 : 0)) return "앞 판 안내판 저장 " + cut;
             }
+            // 일본 이정표 한 줄이 번호 · 지명 · 로마자 · 목적지 넷이던 저장
+            var miles = Sign.New(Kind.JpMiles);
+            ms = new System.IO.MemoryStream();
+            miles.Write(new System.IO.BinaryWriter(ms));
+            var now = ms.ToArray();
+            int head = 2;
+            foreach (string t in miles.Text) head += 1 + System.Text.Encoding.UTF8.GetByteCount(t);
+            var was = new System.IO.MemoryStream();
+            var w = new System.IO.BinaryWriter(was);
+            w.Write(now[0]);
+            w.Write((byte)12);
+            for (int i = 0; i < 12; i++) w.Write("t" + i);
+            w.Write(now, head, now.Length - head - 5);
+            w.Write(1 << 1 | 1 << 9);
+            was.Position = 0;
+            var read = Sign.Read(new System.IO.BinaryReader(was));
+            if (read.Text[0] != "t0" || read.Text[1] + read.Text[13] + read.Text[14] != "" || read.Text[3] != "t1" || read.Text[10] != "t6" || read.Text[15] != "t9" || read.Auto != (1 << 3 | 1 << 15)) return "앞 판 일본 이정표 저장 " + string.Join(",", read.Text) + read.Auto;
             Links.Untie(got, 8);
             if (got.Link[5] != 5) return "다른 칸이 연결을 끊음";
             Links.Untie(got, 7);

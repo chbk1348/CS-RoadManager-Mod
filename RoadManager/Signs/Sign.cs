@@ -45,6 +45,8 @@ namespace RoadManager.Signs
         public float Yaw;
         /// <summary>기둥이 차가 가는 쪽의 왼쪽에 섬.</summary>
         public bool Left;
+        /// <summary>앞의 갈림목에서 나가는 쪽이 왼쪽(Bundle.LeftExit). 화살표와 판의 좌우를 정함.</summary>
+        public bool ExitLeft;
         /// <summary>판 폭 상한(m).</summary>
         public float Room;
         /// <summary>문형: 두 기둥의 옆 자리(차가 가는 쪽의 오른쪽이 +)와 발 높이 차이.</summary>
@@ -86,6 +88,8 @@ namespace RoadManager.Signs
         /// <summary>전광판이 지금 보는 상황과 화면들.</summary>
         [NonSerialized] public Leds.State Now;
         [NonSerialized] public Page[] Pages;
+        /// <summary>그림에서 지금 적고 있는 칸(−1 = 없음): 다 적을 때까지 일본어로 바꾸지 않음.</summary>
+        [NonSerialized] public int Raw = -1;
 
         /// <summary>글 칸은 비우고, 고르는 칸(화살표 · 시설)만 처음 값. sample = 보기 글까지 넣음(자가 검사).</summary>
         public static Sign New(Kind k, bool sample = false)
@@ -108,7 +112,7 @@ namespace RoadManager.Signs
             return s;
         }
 
-        /// <summary>한국 출구 예고를 화살표 판 ↔ 분기점 Y형으로 바꾼 사본. 나가는 쪽은 Y형의 오른쪽이고, 다른 쪽에 없는 칸은 빔.</summary>
+        /// <summary>한국 출구 예고를 화살표 판 ↔ 분기점 Y형으로 바꾼 사본. 나가는 쪽은 Y형에서 실제로 나가는 쪽이고, 다른 쪽에 없는 칸은 빔.</summary>
         public Sign Reshaped()
         {
             bool fork = Kind == Kind.KrAhead;
@@ -119,13 +123,14 @@ namespace RoadManager.Signs
             s.Link = new int[d.Length];
             for (int i = 0; i < d.Length; i++) s.Text[i] = "";
             // 화살표 판의 칸 → Y형의 칸
-            int[] a = { 0, 1, 2, 3, 6, 7 }, y = { 6, 7, 8, 9, 10, 11 };
+            int g = ExitLeft ? 0 : 5, other = 5 - g;
+            int[] a = { 0, 1, 2, 3, 6, 7 }, y = { g + 1, g + 2, g + 3, g + 4, 10, 11 };
             for (int i = 0; i < a.Length; i++) s.Text[fork ? y[i] : a[i]] = Text[fork ? a[i] : y[i]];
-            s.Link[fork ? 6 : 0] = Link[fork ? 0 : 6];
-            // Y형의 왼쪽은 새로 생긴 칸이라 길의 노선으로 채우게 둠
-            s.Auto = fork ? (Auto & 1) << 6 | 1 << 1 : Auto >> 6 & 1;
+            s.Link[fork ? g + 1 : 0] = Link[fork ? 0 : g + 1];
+            // Y형의 다른 쪽은 새로 생긴 칸이라 길의 노선으로 채우게 둠
+            s.Auto = fork ? (Auto & 1) << g + 1 | 1 << other + 1 : Auto >> g + 1 & 1;
             s.Auto |= (fork ? Auto >> 6 & 1 : 0) << 10 | (fork ? 0 : Auto >> 10 & 1) << 6;
-            s.Auto |= fork ? (Auto >> 2 & 1) << 8 | 1 << 3 : (Auto >> 8 & 1) << 2;
+            s.Auto |= fork ? (Auto >> 2 & 1) << g + 3 | 1 << other + 3 : (Auto >> g + 3 & 1) << 2;
             if (fork && s.Text[11].Length > 0 && !s.Text[11].EndsWith("분기점")) s.Text[11] += "분기점";
             return s;
         }
@@ -201,6 +206,7 @@ namespace RoadManager.Signs
             w.Write(Turn);
             w.Write(Shift.x); w.Write(Shift.y); w.Write(Shift.z);
             w.Write(Auto);
+            w.Write(ExitLeft);
         }
 
         public static Sign Read(BinaryReader r)
@@ -208,10 +214,14 @@ namespace RoadManager.Signs
             int k = r.ReadByte(), n = r.ReadByte();
             if (!Faces.Placed((Kind)k)) throw new InvalidDataException("모르는 안내판 종류 " + k);
             var s = New((Kind)k);
+            // 일본 이정표에 노선 이름이 생기기 전: 한 줄이 번호 · 지명 · 로마자 · 목적지 넷이던 것을 여섯 칸 자리로
+            bool old = s.Kind == Kind.JpMiles && n == 12;
+            int At(int i) => !old ? i : i / 4 * 6 + (i % 4 == 0 ? 0 : i % 4 + 2);
+            for (int i = 0; old && i < s.Text.Length; i++) s.Text[i] = ""; // 노선 이름 칸에 보기 글이 남지 않게
             for (int i = 0; i < n; i++)
             {
                 string t = r.ReadString();
-                if (i < s.Text.Length) s.Text[i] = t;
+                if (At(i) < s.Text.Length) s.Text[At(i)] = t;
             }
             s.Blue = r.ReadBoolean();
             s.Distance = r.ReadInt32();
@@ -234,7 +244,7 @@ namespace RoadManager.Signs
             if (r.BaseStream.Position < r.BaseStream.Length)
                 for (int n2 = r.ReadByte(); n2 > 0; n2--)
                 {
-                    int at = r.ReadByte(), id = r.ReadInt32();
+                    int at = At(r.ReadByte()), id = r.ReadInt32();
                     if (at < s.Link.Length) s.Link[at] = id;
                 }
             // 한 벌이 생기기 전의 저장은 여기서 끝남
@@ -271,9 +281,13 @@ namespace RoadManager.Signs
                     s.Turn = 0f;
                     s.Shift = Vector3.zero;
                 }
-                s.Auto = r.ReadInt32();
+                int auto = r.ReadInt32();
+                s.Auto = old ? 0 : auto;
+                for (int i = 0; old && i < n; i++) s.Auto |= (auto >> i & 1) << At(i);
             }
             else s.Auto = Roads.Numbers.Untouched(s);
+            // 나가는 쪽을 저장하기 전: 그때 그리던 모양(문형과 일본형은 기둥 쪽, 한국 기둥은 늘 오른쪽). 도구를 열면 길을 보고 다시 정함
+            s.ExitLeft = r.BaseStream.Position < r.BaseStream.Length ? r.ReadBoolean() : s.Left && (Faces.Gantry(s.Kind) || s.Kind == Kind.JpExitPole);
             return s;
         }
     }

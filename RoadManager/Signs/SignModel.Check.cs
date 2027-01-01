@@ -73,6 +73,9 @@ namespace RoadManager.Signs
                     if (empty.Text[i].Length > 0 && Faces.Defs(k)[i].Type is not (Field.Turn or Field.Shop or Field.Mark)) return "처음부터 글이 있음 " + k;
                 foreach (var p in Arrange(empty))
                     if (!(p.Width >= 0.5f && p.Plate.Tall(p.Width) > 0.2f)) return "빈 판 " + k;
+                // 판에 바로 적기: 적을 수 있는 칸마다 글자 끝 자리가 글자 수 + 1 개, 왼쪽부터
+                string plain = Editor.PlateCheck(empty);
+                if (plain != null) return "판에 바로 적기 " + k + " " + plain;
                 if (Arrange(empty).Length == 0 || !Faces.Gantry(k) && !Faces.Led(k) && Mast(empty, float.MaxValue).Length == 0) return "빈 판이 없음 " + k;
             }
             string line = Roads.Check.Run();
@@ -136,6 +139,7 @@ namespace RoadManager.Signs
             s.Turn = -25f;
             s.Shift = new Vector3(0.3f, 0.5f, -1.5f);
             s.Left = left;
+            s.ExitLeft = left;
             s.Lanes = lanes;
             s.LaneL = -w * 0.5f;
             s.LaneR = w * 0.5f;
@@ -155,7 +159,7 @@ namespace RoadManager.Signs
             s.Goal = new Dest { Set = true, At = new Vector3(7f, 8f, 9f) };
             var raw = new List<byte[]>();
             var back = SignSave.Unpack(SignSave.Pack(new[] { s, s }, raw), raw);
-            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || back[1].ShelfL != s.ShelfL || back[1].ShelfR != s.ShelfR || back[1].Turn != s.Turn || back[1].Shift != s.Shift || back[1].Auto != s.Auto || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
+            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].ExitLeft != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || back[1].ShelfL != s.ShelfL || back[1].ShelfR != s.ShelfR || back[1].Turn != s.Turn || back[1].Shift != s.Shift || back[1].Auto != s.Auto || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
             s = back[0];
             var all = Arrange(s);
             if (all.Length == 0) return "판 없음";

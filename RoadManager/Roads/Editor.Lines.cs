@@ -18,7 +18,6 @@ namespace RoadManager.Signs
         const string IcLine = "M6 19a2 2 0 1 0 0-4a2 2 0 0 0 0 4M18 9a2 2 0 1 0 0-4a2 2 0 0 0 0 4M8 17h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6";
 
         static readonly string[] KindNames = { "고속도로", "국도", "지방도" }, PointNames = { "시작", "지나갈 점", "끝" };
-        static readonly Line[] noLines = new Line[0];
 
         /// <summary>긋거나 고치는 중인 것(사본) · 고치기 전의 것(새로 긋는 중이면 null) · 목록에서 고른 것.</summary>
         static Line line, editing, chosen;
@@ -583,19 +582,18 @@ namespace RoadManager.Signs
 
         static readonly string[] byHand = { "직접 적음" };
 
-        /// <summary>일본 고속도로의 번호 · 도로 이름 · 로마자 묶음 밑에: 그어 둔 노선에서 고르기.</summary>
-        static void RoadPick(Sign s, int slot, float w, bool kor)
+        /// <summary>그어 둔 노선에서 고르기. size = 묶음의 칸 수(Links.Slot).</summary>
+        static void RoadPick(Rect r, Sign s, int slot, bool kor, int size)
         {
-            var lines = Suiting(kor, 3);
-            if (lines.Length == 0) return;
+            var lines = Suiting(kor, size);
             int cur = Array.FindIndex(lines, l => l.Id == s.Link[slot]) + 1;
             var names = With(byHand, lines);
-            Select.In(Labelled("노선에서 고르기", w), names[cur], null, names, null, cur, k =>
+            Select.In(r, names[cur], null, names, null, cur, k =>
             {
                 if (k > 0) Links.Tie(s, slot, lines[k - 1]);
                 else Links.Untie(s, slot);
                 Changed();
-            });
+            }, tip: "그어 둔 노선에서 고르기");
         }
     }
 }

@@ -96,7 +96,7 @@ namespace RoadManager.Roads
             ushort node = toEnd ? b[seg].m_endNode : b[seg].m_startNode;
             if (Faces.Street(s.Kind)) return Streets.Fill(s, w, name, look, Places.Map, seg, node, draft, force);
             if (Faces.Stop(s.Kind)) return Places.Aim(w, s, seg, node, draft, force);
-            if (Faces.Miles(s.Kind)) return Rows(s, Towns.Listed(w, Places.Of, Places.Map, seg, node, s.To.Length), w.Pos, draft, force);
+            if (Faces.Miles(s.Kind)) return Rows(s, Towns.Listed(w, Places.Of, Places.Map, seg, node, s.To.Length), w.Pos, draft, force, stop => stop.Place.Kind == PlaceKind.Jct && stop.Seg != 0 ? Fork(w, look, stop.Seg, stop.Node).Exit : null);
             Found f;
             // 갈라지는 끝의 판: 갈라지기 바로 앞에 놓았으면 그 갈림목, 아니면 이미 갈라진 길에서 거슬러 찾음. 둘 다 없으면 앞길에서
             ushort into = seg, gore = node;
@@ -115,19 +115,8 @@ namespace RoadManager.Roads
             else
             {
                 var here = On(seg);
-                float far = 0f;
-                bool found = false;
                 ushort first = seg, tail = w.Other(seg, node);
-                for (int i = 0; i < 400 && far < 8000f; i++)
-                {
-                    // 한 벌의 판은 가리키는 갈림목까지, 그 앞의 다른 출구는 지나침
-                    if (w.Fork(node, seg) == seg && (!s.Goal.Set || SignTool.Flat(Singleton<NetManager>.instance.m_nodes.m_buffer[node].m_position, s.Goal.At) < 10f)) { found = true; break; }
-                    ushort next = w.Next(node, seg);
-                    if (next == 0) break;
-                    seg = next;
-                    node = w.Other(seg, node);
-                    far += b[seg].m_averageLength;
-                }
+                bool found = w.Ahead(ref seg, ref node, s.Goal);
                 f = found ? Fork(w, look, seg, node) : default;
                 f.Through ??= here;
                 if (found) Name(ref f, w, Places.Of, seg, node, Places.Map);
@@ -317,18 +306,23 @@ namespace RoadManager.Roads
             return true;
         }
 
-        /// <summary>이정표: 앞의 분기점 · 나들목을 가까운 차례로 줄마다. 거리는 도로를 따라 잼.</summary>
-        internal static bool Rows(Sign s, List<Towns.Stop> stops, Func<ushort, Vector3> pos, bool draft, bool force)
+        /// <summary>이정표: 앞의 분기점 · 나들목을 가까운 차례로 줄마다. 거리는 도로를 따라 잼. onto = 그 분기점에서 갈아탈 고속도로(일본 거리표의 번호 자리).</summary>
+        internal static bool Rows(Sign s, List<Towns.Stop> stops, Func<ushort, Vector3> pos, bool draft, bool force, Func<Towns.Stop, Line> onto = null)
         {
             bool kor = Faces.Korean(s.Kind), any = false;
-            int size = s.Text.Length / s.To.Length, first = kor ? 0 : 1;
+            int size = s.Text.Length / s.To.Length, first = Faces.NameAt(s.Kind);
             for (int r = 0; r < s.To.Length; r++)
             {
                 int name = r * size + first;
                 if ((s.Auto >> name & 1) == 0 && !force || r >= stops.Count && !(draft && (s.Auto >> name & 1) != 0)) continue;
                 var p = r < stops.Count ? stops[r].Place : null;
                 any |= Set(s, name, p?.Called(kor) ?? "") | Set(s, name + 1, p?.Read(kor) ?? "");
-                if (!kor) any |= Set(s, name - 1, p?.No.Trim() ?? "");
+                if (!kor)
+                {
+                    var road = p == null ? null : onto?.Invoke(stops[r]);
+                    if (road != null && !Links.Suits(road, false, 3)) road = null;
+                    any |= Set(s, name - 3, road?.No ?? p?.No.Trim() ?? "") | Set(s, name - 2, road?.Name ?? "") | Set(s, name - 1, road?.Roman ?? "");
+                }
                 var at = p == null ? Vector3.zero : pos(stops[r].Node);
                 if (s.To[r].Set != (p != null) || s.To[r].At != at)
                 {
@@ -347,7 +341,7 @@ namespace RoadManager.Roads
             if (Faces.Miles(s.Kind))
             {
                 int size = d.Length / s.To.Length;
-                s.Auto &= ~(1 << field / size * size + (Faces.Korean(s.Kind) ? 0 : 1));
+                s.Auto &= ~(1 << field / size * size + Faces.NameAt(s.Kind));
                 return;
             }
             for (int i = Mathf.Max(0, field - 1); i <= field; i++)
@@ -443,7 +437,7 @@ namespace RoadManager.Roads
             if (n == 1)
             {
                 bool blank = false;
-                int row = s.To.Length > 0 ? d.Length / s.To.Length : 0, first = Faces.Korean(s.Kind) ? 0 : 1;
+                int row = s.To.Length > 0 ? d.Length / s.To.Length : 0, first = Faces.NameAt(s.Kind);
                 for (int i = 0; i < d.Length; i++)
                     blank |= Auto(i) && s.Text[i].Length == 0 && (row > 0 ? i % row == first : d[i].Name == "지명" && Named(s.Kind, d, i) && !d[i].Group.EndsWith(Second));
                 return blank ? "지명: 그쪽 길에서 이름 있는 분기점 · 나들목이나 구역을 못 찾았어요." : null;

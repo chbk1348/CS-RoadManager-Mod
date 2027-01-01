@@ -18,8 +18,12 @@ namespace RoadManager.Signs
         public readonly uint[] Pixels;
         /// <summary>칸 번호 → 그 칸의 글이 놓인 자리(판 단위 x0 · y0 · x1 · y1). 고치는 곳을 짚어 줄 때 씀.</summary>
         public readonly Dictionary<int, float[]> Spots = new();
+        /// <summary>칸 번호 → 글자마다의 왼쪽 끝과 마지막 글자의 오른쪽 끝(판 단위 x). 판에 바로 적을 때 커서 자리.</summary>
+        public readonly Dictionary<int, float[]> Stops = new();
         /// <summary>지금 그리는 글이 온 칸(없으면 −1).</summary>
         public int Key = -1;
+        /// <summary>옅게 칠할 칸(비트): 빈 칸의 자리 글.</summary>
+        public int Faint;
 
         readonly Ttf[] wide, narrow;
         readonly float px, py;
@@ -234,8 +238,10 @@ namespace RoadManager.Signs
             float left = align < 0 ? x : align == 0 ? x - w * 0.5f : x - w;
             var shapes = new List<List<Pt>>();
             float pen = 0f;
+            var stops = Key >= 0 && !Stops.ContainsKey(Key) ? Stops[Key] = new float[t.Length + 1] : null;
             for (int i = 0; i < t.Length; i++)
             {
+                int from = i;
                 var font = Pick(Code(t, ref i), thin, out int g);
                 int n = shapes.Count;
                 font.Outline(g, shapes);
@@ -244,7 +250,14 @@ namespace RoadManager.Signs
                     var s = shapes[n];
                     for (int j = 0; j < s.Count; j++) s[j] = new Pt(s[j].X + pen, s[j].Y);
                 }
+                if (stops != null)
+                    for (int j = from; j <= i; j++) stops[j] = pen;
                 pen += font.Advance(g);
+            }
+            if (stops != null)
+            {
+                stops[t.Length] = pen;
+                for (int i = 0; i < stops.Length; i++) stops[i] = a * (left + stops[i] * size * k) + c * y + e;
             }
             Push(left, y, size, 0f, k);
             Fill(shapes, color);
@@ -260,6 +273,8 @@ namespace RoadManager.Signs
             float ax = a * x0 + c * y0 + e, ay = b * x0 + d * y0 + f, bx = a * x1 + c * y1 + e, by = b * x1 + d * y1 + f;
             if (Spots.TryGetValue(Key, out var r))
             {
+                if (bx < r[0] || ax > r[2]) return; // 같은 칸을 떨어진 두 곳에 그리면(일본 예고의 양쪽 노선) 먼저 그린 곳만
+
                 r[0] = Math.Min(r[0], ax); r[1] = Math.Min(r[1], ay); r[2] = Math.Max(r[2], bx); r[3] = Math.Max(r[3], by);
             }
             else Spots[Key] = new[] { ax, ay, bx, by };
@@ -292,6 +307,7 @@ namespace RoadManager.Signs
                 }
             if (edges.Count == 0) return;
             const int Sub = 4;
+            float thick = Key >= 0 && (Faint >> Key & 1) != 0 ? 0.45f : 1f;
             for (int y = Math.Max(0, (int)Math.Floor(top)), end = Math.Min(H - 1, (int)Math.Floor(bottom)); y <= end; y++)
             {
                 int lo = W, hi = -1;
@@ -319,7 +335,7 @@ namespace RoadManager.Signs
                     cover[x] = 0f;
                     if (v <= 0f) continue;
                     ref uint t = ref Pixels[y * W + x];
-                    t = v >= 0.999f ? color : Mix(t, color, v);
+                    t = v * thick >= 0.999f ? color : Mix(t, color, Math.Min(v, 1f) * thick);
                 }
             }
         }

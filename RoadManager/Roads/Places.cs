@@ -709,14 +709,17 @@ namespace RoadManager.Roads
             if (!Faces.Miles(s.Kind) || p == null || p.Name.Trim().Length == 0) return;
             bool kor = Faces.Korean(s.Kind);
             var d = Faces.Defs(s.Kind);
-            int size = d.Length / s.To.Length, name = row * size + (kor ? 0 : 1);
+            int size = d.Length / s.To.Length, name = row * size + Faces.NameAt(s.Kind);
             string now = s.Text[name];
             bool ours = now.Length == 0 || now == d[name].Default;
             foreach (var o in All) ours |= now == o.Called(kor);
             if (!ours) return;
             s.Text[name] = p.Called(kor);
             s.Text[name + 1] = p.Read(kor);
-            if (!kor) s.Text[name - 1] = p.No.Trim();
+            // 지명만 비워 둔 줄에 적어 둔 노선은 둠
+            if (kor || now.Length == 0 && s.Text[name - 2].Length > 0) return;
+            s.Text[name - 3] = p.No.Trim();
+            s.Text[name - 2] = s.Text[name - 1] = "";
         }
     }
 

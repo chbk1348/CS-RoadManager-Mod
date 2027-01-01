@@ -156,6 +156,22 @@ namespace RoadManager.Roads
             return best;
         }
 
+        /// <summary>seg 로 node 에 닿은 뒤 본선을 따라 처음 갈라지는 곳(goal 이 있으면 그 자리의 것, 그 앞의 다른 출구는 지나침)까지 seg · node 를 옮김. 8km 안에 없으면 false.</summary>
+        public bool Ahead(ref ushort seg, ref ushort node, Signs.Dest goal)
+        {
+            float far = 0f;
+            for (int i = 0; i < 400 && far < 8000f; i++)
+            {
+                if (Fork(node, seg) == seg && (!goal.Set || Signs.SignTool.Flat(Pos(node), goal.At) < 10f)) return true;
+                ushort next = Next(node, seg);
+                if (next == 0) return false;
+                seg = next;
+                node = Other(seg, node);
+                far += Length(seg);
+            }
+            return false;
+        }
+
         /// <summary>나가는 길 가운데 고속도로가 있음(연결로가 일반도로 교차로에서 끝나는 곳이 아님).</summary>
         bool Onward(ushort node, ushort from)
         {

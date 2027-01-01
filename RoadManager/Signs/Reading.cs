@@ -304,7 +304,7 @@ namespace RoadManager.Signs
             var all = s.Text;
             for (int i = 0; i < d.Length; i++)
             {
-                if (!Korean(s.Text[i]) || (kor || d[i].Type != Field.Text) && d[i].Type != Field.Roman) continue;
+                if (i == s.Raw || !Korean(s.Text[i]) || (kor || d[i].Type != Field.Text) && d[i].Type != Field.Roman) continue;
                 if (all == s.Text) all = (string[])all.Clone();
                 all[i] = d[i].Type == Field.Text ? Japanese(all[i]) : Roman(all[i], kor);
             }

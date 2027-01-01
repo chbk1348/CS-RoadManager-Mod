@@ -27,7 +27,7 @@ namespace RoadManager.Signs
     internal static class Bundle
     {
         static readonly int[] krAhead = { 6, 7, 2, 3, 4, 5, 0, 1 }, krOut = { 0 },
-            jpGore = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 1, 2 }, jpAhead = { 13, 14, 10, 11, 12, 3, 4, 5, 6, 7, 8, 9, 1, 2 }, jpAheadRight = { 13, 14, 10, 11, 12, 3, 4, 5, 8, 9, 6, 7, 1, 2 }, jpMiles = { 0, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
+            jpGore = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 1, 2 }, jpAhead = { 13, 14, 10, 11, 12, 3, 4, 5, 6, 7, 8, 9, 1, 2 }, jpAheadRight = { 13, 14, 10, 11, 12, 3, 4, 5, 8, 9, 6, 7, 1, 2 }, jpMiles = { 0, -1, -1, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }, jpMilesRoad = { 3, 4, 5, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
             krEntry = { -1, 2, 3, 11, 12, 6, 7, -1 }, krFork = { 8, 9, 10, 11, 12, -1, -1, 4, 5, 6, 7, -1 }, jpEnter = { 3, 4, 5, 0, 1, 2, -1 }, jpFork = { 6, 7, 8, 9, 10, -1, -1, 11, 12, 13, 14, 15, -1, -1, -1 };
 
         static Walk walk;
@@ -194,6 +194,7 @@ namespace RoadManager.Signs
                 if (SignTool.Flat(o.Spot, at) < 3f && Mathf.Abs(o.Spot.y - at.y) < 6f) { site.Why = "표지판과 겹쳐요"; return; }
             site.Sign = Sign.New(Kind.KrOut);
             site.Sign.At = at;
+            site.Sign.ExitLeft = !site.Right;
             site.Sign.Yaw = yaw;
             site.Sign.FootL = Mathf.Max(0f, road - at.y);
             site.Sign.ShelfL = site.Sign.ShelfR = shelf;
@@ -210,10 +211,28 @@ namespace RoadManager.Signs
             if (why != null) return why;
             s.At = at;
             s.Yaw = yaw;
-            s.Left = !w.Right(node, through, exit);
+            s.Left = s.ExitLeft = !w.Right(node, through, exit);
             s.FootL = Mathf.Max(0f, road - at.y);
             s.ShelfL = s.ShelfR = shelf;
             return null;
+        }
+
+        /// <summary>이 판이 가리키는 앞의 갈림목에서 왼쪽으로 나가는지. 8km 안에 갈림목이 없으면 기둥이 선 쪽.</summary>
+        internal static bool LeftExit(Sign s, ushort seg, bool toEnd)
+        {
+            var w = Roads();
+            ref var b = ref Singleton<NetManager>.instance.m_segments.m_buffer[seg];
+            ushort node = toEnd ? b.m_endNode : b.m_startNode;
+            ushort into = seg;
+            // 나가는 곳은 갈라진 뒤의 길에 서므로 거슬러서(Numbers.Fill 과 같은 차례)
+            if (s.Kind == Kind.KrOut && !(w.Fork(node, seg) == seg && SignTool.Flat(w.Pos(node), s.Spot) < 150f) && Into(w, ref into, out ushort gore))
+            {
+                seg = into;
+                node = gore;
+            }
+            else if (!w.Ahead(ref seg, ref node, s.Goal)) return s.Left;
+            ushort through = w.Next(node, seg);
+            return !w.Right(node, through, w.Next(node, seg, through));
         }
 
         /// <summary>갈라지는 끝에 선 것이 가리키는 갈림목 바로 앞의 길 가장자리(문형이나 한쪽 기둥으로 바꿀 때).</summary>
@@ -336,6 +355,18 @@ namespace RoadManager.Signs
             }
         }
 
+        /// <summary>세트의 글을 적는 화면에 보일 판들: 이 글이 모두 한 번은 나오게.</summary>
+        internal static Site[] Shown(bool gate, bool japan, Sign form)
+        {
+            var kinds = gate ? japan ? new[] { Kind.JpEnter, Kind.JpGantry } : new[] { Kind.KrGuide, Kind.KrEntry, Kind.KrGantry } : new[] { japan ? Kind.JpGantry : Kind.KrAhead };
+            return System.Array.ConvertAll(kinds, k =>
+            {
+                var site = new Site { Sign = Sign.New(k), Right = true };
+                Write(site, form);
+                return site;
+            });
+        }
+
         static int[] Pick(Site site, Sign form)
         {
             bool gate = form.Kind is Kind.KrGateSet or Kind.JpGateSet;
@@ -347,7 +378,8 @@ namespace RoadManager.Signs
                 case Kind.KrGantry:
                 case Kind.KrExitPole: return krFork;
                 case Kind.JpEnter: return jpEnter;
-                case Kind.JpMiles: return jpMiles;
+                // 분기점이면 번호 자리에 갈아탈 고속도로를
+                case Kind.JpMiles: return form.Text[4].Length > 0 && (form.Text[1].EndsWith("JCT.") || form.Text[1].EndsWith("JCT") || form.Text[1].EndsWith("분기점")) ? jpMilesRoad : jpMiles;
                 // 오른쪽으로만 갈라지면 하나뿐인 지명을 오른쪽에
                 case Kind.JpAhead: return site.Right && form.Text[8].Length == 0 ? jpAheadRight : jpAhead;
                 case Kind.JpGantry:
