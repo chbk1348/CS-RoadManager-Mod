@@ -157,6 +157,15 @@ namespace RoadManager.Signs
                     Changed();
                 }
             }
+            // 스위치가 많아도 내리지 않고 누르게 그 위에
+            bool fills = OnSet || Numbers.Any(s.Kind);
+            if (fills && Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "자동 채우기", Tone.Neutral, default, default))
+            {
+                GUIUtility.keyboardControl = 0;
+                Refill(s);
+                return;
+            }
+            if (fills) fy += Ux.BtnH + Ux.Step12;
             if (gore && !Faces.Twin(s.Kind))
             {
                 bool on = s.Ahead && (s.Off & Piece.Far) == 0;
@@ -189,14 +198,7 @@ namespace RoadManager.Signs
                 GUIUtility.keyboardControl = 0;
                 Changed();
             }
-            if (!OnSet && !Numbers.Any(s.Kind)) return;
-            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "자동 채우기", Tone.Neutral, default, default))
-            {
-                GUIUtility.keyboardControl = 0;
-                Refill(s);
-                return;
-            }
-            fy += Ux.BtnH + Ux.Step12;
+            if (!fills) return;
             if (!Faces.Korean(s.Kind)) Small(w, InJapanese);
             for (int i = 0; i < 4 && !OnSet && (pane == Pane.List || tool.Placed); i++)
                 if (Numbers.Gap(s, i) is { } gap) Small(w, gap);
