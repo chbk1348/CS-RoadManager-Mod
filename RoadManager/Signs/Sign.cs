@@ -47,6 +47,8 @@ namespace RoadManager.Signs
         public bool Left;
         /// <summary>앞의 갈림목에서 나가는 쪽이 왼쪽(Bundle.LeftExit). 화살표와 판의 좌우를 정함.</summary>
         public bool ExitLeft;
+        /// <summary>일본: ETC 전용 판을 덧닮(Faces.Etc 인 종류만).</summary>
+        public bool Etc;
         /// <summary>판 폭 상한(m).</summary>
         public float Room;
         /// <summary>문형: 두 기둥의 옆 자리(차가 가는 쪽의 오른쪽이 +)와 발 높이 차이.</summary>
@@ -207,6 +209,7 @@ namespace RoadManager.Signs
             w.Write(Shift.x); w.Write(Shift.y); w.Write(Shift.z);
             w.Write(Auto);
             w.Write(ExitLeft);
+            w.Write(Etc);
         }
 
         public static Sign Read(BinaryReader r)
@@ -288,6 +291,7 @@ namespace RoadManager.Signs
             else s.Auto = Roads.Numbers.Untouched(s);
             // 나가는 쪽을 저장하기 전: 그때 그리던 모양(문형과 일본형은 기둥 쪽, 한국 기둥은 늘 오른쪽). 도구를 열면 길을 보고 다시 정함
             s.ExitLeft = r.BaseStream.Position < r.BaseStream.Length ? r.ReadBoolean() : s.Left && (Faces.Gantry(s.Kind) || s.Kind == Kind.JpExitPole);
+            if (r.BaseStream.Position < r.BaseStream.Length) s.Etc = r.ReadBoolean();
             return s;
         }
     }

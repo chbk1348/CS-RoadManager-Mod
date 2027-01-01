@@ -39,7 +39,7 @@ namespace RoadManager.Signs
     /// </summary>
     internal static class Faces
     {
-        const uint W = Painter.White, KrGreen = 0x00784B, KrBlue = 0x0A45CF, JpGreen = 0x00793F, JpMapGreen = 0x569438, JpBlue = 0x0A47A3, Ink = 0x111315;
+        const uint W = Painter.White, KrGreen = 0x00784B, KrBlue = 0x0A45CF, JpGreen = 0x00793F, JpMapGreen = 0x569438, JpBlue = 0x0A47A3, EtcPurple = 0x5B3672, Ink = 0x111315;
 
         static FieldDef T(string g, string n, string v) => new(g, n, Field.Text, v);
         static FieldDef R(string g, string v) => new(g, "로마자", Field.Roman, v);
@@ -244,6 +244,9 @@ namespace RoadManager.Signs
 
         /// <summary>나가는 쪽이 왼쪽인지에 따라 모양이 달라지는 판.</summary>
         public static bool Sided(Kind k) => Gore(k) || k is Kind.KrAhead or Kind.KrFork or Kind.KrRest or Kind.KrOut;
+
+        /// <summary>ETC 전용 판을 덧달 수 있는 일본 안내판(기둥 하나).</summary>
+        public static bool Etc(Kind k) => k is Kind.JpToll or Kind.JpExitPole or Kind.JpEnter;
 
         public static bool Gantry(Kind k) => k is Kind.KrGantry or Kind.JpGantry or Kind.KrLedGantry or Kind.JpLedGantry;
 
@@ -957,6 +960,18 @@ namespace RoadManager.Signs
         }
 
         /// <summary>일본 요금소 예고: 글과 거리를 한 줄에.</summary>
+        /// <summary>ETC 전용 요금소 알림: 안내판 기둥에 덧다는 작은 판(사진 ref/일본-ETC전용-표시판.jpg, 폭은 어림).</summary>
+        public static Plate JpEtc() => new()
+        {
+            W = 145f, H = 113f, Ground = EtcPurple, Meters = 1.2f,
+            Draw = p =>
+            {
+                p.Text(72.5f, 40f, 40f, "ETC", W, 0, 110f);
+                p.Text(72.5f, 78f, 40f, "専用", W, 0, 110f);
+                p.Text(72.5f, 105f, 28f, "ONLY", W, 0, 110f, true);
+            },
+        };
+
         public static Plate JpToll(string[] f, string dist) => new()
         {
             W = 292f, H = 133f, Ground = JpGreen, Meters = 3.4f,

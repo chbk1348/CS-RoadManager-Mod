@@ -167,6 +167,11 @@ namespace RoadManager.Signs
                     Changed();
                 }
             }
+            if (Faces.Etc(s.Kind) && SwitchRow(w, "ETC 전용 판", s.Etc))
+            {
+                s.Etc = !s.Etc;
+                Changed();
+            }
             if (!OnSet && !Numbers.Any(s.Kind)) return;
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "자동 채우기", Tone.Neutral, default, default))
             {

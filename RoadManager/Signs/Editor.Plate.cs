@@ -448,7 +448,7 @@ namespace RoadManager.Signs
         {
             f.Stale = false;
             var s = f.Of;
-            string key = (int)s.Kind + (s.Blue ? "b" : "g") + (s.Left ? "l" : "r") + (s.ExitLeft ? "l" : "r") + s.Raw + "f" + f.Faint + s.DistanceText + "\n" + string.Join("\n", s.Text) + "\n" + Mathf.RoundToInt(f.All[0].Width * k * Draw.S);
+            string key = (int)s.Kind + (s.Blue ? "b" : "g") + (s.Left ? "l" : "r") + (s.ExitLeft ? "l" : "r") + (s.Etc ? "e" : "") + s.Raw + "f" + f.Faint + s.DistanceText + "\n" + string.Join("\n", s.Text) + "\n" + Mathf.RoundToInt(f.All[0].Width * k * Draw.S);
             foreach (var t in s.To) key += "\n" + t.Distance;
             if (key == f.Key) return;
             Wipe(f);

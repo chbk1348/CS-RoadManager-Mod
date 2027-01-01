@@ -527,7 +527,7 @@ namespace RoadManager.Roads
             if (got.Auto != s.Auto || s.Auto != All) return "저절로 채울 칸 " + got.Auto;
             foreach (int cut in new[] { 0, 4, 12, 13, 32, 38 })
             {
-                var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - 21 - cut)));
+                var old = Sign.Read(new System.IO.BinaryReader(new System.IO.MemoryStream(ms.ToArray(), 0, (int)ms.Length - 22 - cut)));
                 if (cut < 38 && old.Auto != All) return "옛 저장의 저절로 채울 칸 " + old.Auto;
                 if (cut == 0) continue;
                 if (old.Set != 0 || old.Goal.Set || old.Text[6] != "南道" || old.Link[5] != (cut < 38 ? 5 : 0)) return "앞 판 안내판 저장 " + cut;
@@ -544,7 +544,7 @@ namespace RoadManager.Roads
             w.Write(now[0]);
             w.Write((byte)12);
             for (int i = 0; i < 12; i++) w.Write("t" + i);
-            w.Write(now, head, now.Length - head - 5);
+            w.Write(now, head, now.Length - head - 6);
             w.Write(1 << 1 | 1 << 9);
             was.Position = 0;
             var read = Sign.Read(new System.IO.BinaryReader(was));

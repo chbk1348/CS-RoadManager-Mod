@@ -146,6 +146,7 @@ namespace RoadManager.Signs
             s.Shift = new Vector3(0.3f, 0.5f, -1.5f);
             s.Left = left;
             s.ExitLeft = left;
+            s.Etc = Faces.Etc(k) && !Faces.Pole(k);
             s.Lanes = lanes;
             s.LaneL = -w * 0.5f;
             s.LaneR = w * 0.5f;
@@ -165,10 +166,11 @@ namespace RoadManager.Signs
             s.Goal = new Dest { Set = true, At = new Vector3(7f, 8f, 9f) };
             var raw = new List<byte[]>();
             var back = SignSave.Unpack(SignSave.Pack(new[] { s, s }, raw), raw);
-            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].ExitLeft != left || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || back[1].ShelfL != s.ShelfL || back[1].ShelfR != s.ShelfR || back[1].Turn != s.Turn || back[1].Shift != s.Shift || back[1].Auto != s.Auto || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
+            if (raw.Count > 0 || back.Count != 2 || string.Join("|", back[1].Text) != string.Join("|", s.Text) || back[1].PostR != s.PostR || back[1].Left != left || back[1].ExitLeft != left || back[1].Etc != s.Etc || back[1].Lanes != lanes || back[1].Yaw != 30f || back[1].Set != 4 || back[1].Show != 5 || back[1].Period != 7 || back[1].Ahead != s.Ahead || back[1].ShelfL != s.ShelfL || back[1].ShelfR != s.ShelfR || back[1].Turn != s.Turn || back[1].Shift != s.Shift || back[1].Auto != s.Auto || !back[1].Goal.Equals(s.Goal) || back[1].To.Length != s.To.Length || s.To.Length > 0 && !back[1].To[2].Equals(s.To[2]) || Miles(back[1]) != Miles(s)) return "저장하고 읽은 것이 다름";
             s = back[0];
             var all = Arrange(s);
             if (all.Length == 0) return "판 없음";
+            if (s.Etc && (all.Length != 2 || Mathf.Sign(all[1].X) == Mathf.Sign(all[0].X))) return "ETC 전용 판";
             if ((Faces.Pole(k) || k == Kind.KrFork) && (all.Length != 2 || all[1].Y < all[0].Y + all[0].Plate.Tall(all[0].Width) || all[1].Width > all[0].Width + 0.01f || Mathf.Sign(all[0].X) != (left ? 1f : -1f))) return "출구점 판과 이름판";
             if (Faces.Twin(k) && (all.Length != 3 || Mathf.Sign(all[0].X) != (left ? -1f : 1f) || Mathf.Sign(all[1].X) != Mathf.Sign(all[0].X) || Mathf.Sign(all[2].X) == Mathf.Sign(all[0].X) || all[2].Y != all[0].Y)) return "기둥 양쪽의 판";
             if (!Faces.Gantry(k) && !Faces.Led(k) && Mast(s, float.MaxValue).Length == 0) return "미리보기 판 없음";
