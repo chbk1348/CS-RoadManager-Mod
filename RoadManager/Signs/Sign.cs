@@ -89,6 +89,8 @@ namespace RoadManager.Signs
         [NonSerialized] public SignModel Model;
         /// <summary>모양을 만들다 실패함: 고칠 때까지 그리지 않음.</summary>
         [NonSerialized] public bool Bad;
+        /// <summary>목록에서 살핀 것: 한 번 살핌 · 서 있던 길을 못 찾음 · 그 길이 고속도로.</summary>
+        [NonSerialized] public bool Seen, Astray, Fast;
         /// <summary>전광판이 지금 보는 상황과 화면들.</summary>
         [NonSerialized] public Leds.State Now;
         [NonSerialized] public Page[] Pages;
@@ -113,6 +115,22 @@ namespace RoadManager.Signs
             s.Link = (int[])Link.Clone();
             s.Model = null;
             s.Bad = false;
+            return s;
+        }
+
+        /// <summary>모양(바탕 · ETC · 끈 것 · 전광판에 보일 것 · 그림으로 고르는 칸)만 같은 새 판. 글 · 거리 · 자리 · 이어진 노선은 처음 상태라 새 자리의 길을 보고 채움.</summary>
+        public Sign Alike()
+        {
+            var s = New(Kind);
+            s.Blue = Blue;
+            s.Ahead = Ahead;
+            s.Etc = Etc;
+            s.Off = Off;
+            s.Show = Show;
+            s.Period = Period;
+            var d = Faces.Defs(Kind);
+            for (int i = 0; i < d.Length; i++)
+                if (d[i].Type is Field.Turn or Field.Shop or Field.Mark) s.Text[i] = Text[i];
             return s;
         }
 
@@ -158,9 +176,13 @@ namespace RoadManager.Signs
         }
 
         /// <summary>자동 채우기가 바꾼 것을 채우기 전(was)으로. 채운 글(filled)을 그 뒤에 고쳤으면 그대로 두고 false.</summary>
-        public bool Unfill(Sign was, string[] filled)
+        public bool Unfill(Sign was, Sign filled)
         {
-            if (string.Join("\n", Text) != string.Join("\n", filled)) return false;
+            if (string.Join("\n", Text) != string.Join("\n", filled.Text) || Place != filled.Place || Auto != filled.Auto || Goal.Set != filled.Goal.Set || Goal.At != filled.Goal.At) return false;
+            for (int i = 0; i < Link.Length; i++)
+                if (Link[i] != filled.Link[i]) return false;
+            for (int i = 0; i < To.Length; i++)
+                if (To[i].Set != filled.To[i].Set || To[i].At != filled.To[i].At) return false; // 거리는 뒤에 재므로 안 봄
             Text = was.Text;
             Link = was.Link;
             To = was.To;

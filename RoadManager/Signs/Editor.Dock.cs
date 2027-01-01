@@ -28,6 +28,7 @@ namespace RoadManager.Signs
             panel = new Rect(MenuW + Pad, Draw.Height - Pad - h, Draw.Width - MenuW - Pad * 2f, h);
             var stage = new Rect(panel.x + ShapeW, panel.y + Ux.HairW, panel.width - ShapeW - PutW, h - Ux.HairW * 2f);
             bool list = pane == Pane.List;
+            if (list) lastSeen = Picked;
             if (Draw.Repaint)
             {
                 string road = pane is Pane.Miles or Pane.Led ? "국도 " : pane is Pane.FastMiles or Pane.FastLed ? "고속도로 " : "";
@@ -96,6 +97,15 @@ namespace RoadManager.Signs
                     }
                     return;
                 }
+            }
+            else if (Moving == null && Maker(s) != Pane.List)
+            {
+                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "같은 모양으로 놓기", Tone.Neutral, default, default, IcCopy))
+                {
+                    PutAlike(s);
+                    return;
+                }
+                fy += Ux.BtnH + Ux.Step12;
             }
             if (Faces.Notice(s.Kind))
             {
@@ -412,6 +422,7 @@ namespace RoadManager.Signs
             if (pane != Pane.List)
             {
                 Small(w, How(s));
+                if (s == alike && !Faces.Notice(s.Kind)) Small(w, Faces.Led(s.Kind) ? "보여 줄 것만 가져왔어요. 문구는 새로 적어 주세요." : Numbers.Any(s.Kind) ? "모양만 가져왔어요. 지명과 번호는 이 길을 보고 채워요." : "모양만 가져왔어요.");
                 return;
             }
             if (Moving == null) Adjust(s, w);

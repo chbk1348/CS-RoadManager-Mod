@@ -15,14 +15,23 @@ namespace RoadManager.Signs
         /// <summary>묶음을 맞춰 본 표지: 다른 것을 고르면 그 표지가 든 묶음을 먼저 보임.</summary>
         static Sign noticeOf;
 
-        static Sign NoticeDraft => notices[japan ? 1 : 0] ??= Sign.New(japan ? Kind.JpNotice : Kind.KrNotice);
+        static ref Sign NoticeDraft
+        {
+            get
+            {
+                int at = japan ? 1 : 0;
+                notices[at] ??= Sign.New(japan ? Kind.JpNotice : Kind.KrNotice);
+                return ref notices[at];
+            }
+        }
 
-        static Sign StreetDraft
+        static ref Sign StreetDraft
         {
             get
             {
                 int at = japan ? 1 : streetShape * 2;
-                return streets[at] ??= Sign.New(Kind.KrStreet + at);
+                streets[at] ??= Sign.New(Kind.KrStreet + at);
+                return ref streets[at];
             }
         }
 
@@ -31,24 +40,26 @@ namespace RoadManager.Signs
             for (int i = 0; i < notices.Length; i++) Drop(ref notices[i]);
             for (int i = 0; i < streets.Length; i++) Drop(ref streets[i]);
             noticeOf = null;
-            foreach (var t in icons.Values)
-                if (t != null) UnityEngine.Object.Destroy(t);
+            foreach (var all in icons.Values)
+                foreach (var t in all.Values)
+                    if (t != null) UnityEngine.Object.Destroy(t);
             icons.Clear();
         }
 
         // ---------------- 주의 · 지시 표지
 
-        static readonly Dictionary<string, Texture2D> icons = new();
+        /// <summary>보일 크기(점)마다 도안의 그림.</summary>
+        static readonly Dictionary<int, Dictionary<Mark, Texture2D>> icons = new();
         static int iconAt;
 
         /// <summary>목록의 도안 그림. 한 프레임에 하나씩만 그려 목록을 열 때 멈칫하지 않게.</summary>
         static Texture2D Icon(Mark m, float size)
         {
             int px = Mathf.RoundToInt(size * Draw.S);
-            string key = m.Code + "\n" + px;
-            if (icons.TryGetValue(key, out var t) || iconAt == Time.frameCount) return t;
+            if (!icons.TryGetValue(px, out var all)) icons[px] = all = new Dictionary<Mark, Texture2D>();
+            if (all.TryGetValue(m, out var t) || iconAt == Time.frameCount) return t;
             iconAt = Time.frameCount;
-            return icons[key] = SignModel.Clear(Faces.Icon(m), !m.Japan, px);
+            return all[m] = SignModel.Clear(Faces.Icon(m), !m.Japan, px);
         }
 
         static void NoticeShape(Sign s, float w)

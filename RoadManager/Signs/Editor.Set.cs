@@ -127,6 +127,7 @@ namespace RoadManager.Signs
                 var back = new List<Sign>(SignSave.All);
                 back.AddRange(gone);
                 SignSave.All = back.ToArray();
+                foreach (var s in gone) Route.Again(s); // 재던 중에 지웠을 수 있음
             });
         }
 

@@ -297,6 +297,9 @@ namespace RoadManager.Signs
             if ((s.To.Length > 0 || s.Ahead || Faces.Exit(s.Kind) || Faces.Stop(s.Kind) || Faces.Sided(s.Kind) && s.Kind != Kind.KrOut || s.Kind == Kind.KrGuide) && !jobs.Contains(s)) jobs.Add(s);
         }
 
+        /// <summary>거리를 잴 차례를 기다리거나 재는 중.</summary>
+        internal static bool Pending(Sign s) => jobs.Contains(s);
+
         /// <summary>모두 다시 잼: 도구를 열 때 · 도로가 바뀌었을 때.</summary>
         internal static void AgainAll()
         {
@@ -370,7 +373,9 @@ namespace RoadManager.Signs
             if (!Road(s, out ushort seg, out var mid, out bool toEnd)) return true;
             s.Distance = SignTool.Ahead(s, seg, mid, toEnd);
             if (Faces.Sided(s.Kind)) s.ExitLeft = Bundle.LeftExit(s, seg, toEnd);
-            return Fill(s, seg, mid, toEnd);
+            bool done = Fill(s, seg, mid, toEnd);
+            if (done) Editor.Reshoot(s);
+            return done;
         }
 
         /// <summary>세워 둔 안내판이 보는 도로와 그 자리 · 차가 가는 쪽.</summary>

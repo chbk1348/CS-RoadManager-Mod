@@ -408,7 +408,8 @@ namespace RoadManager.Roads
                 // 줄이나 묶음의 글이 모두 비었는지
                 int size = Faces.Miles(s.Kind) ? 2 : Mathf.Max(1, Size(s.Kind, d, i));
                 bool none = !Faces.Miles(s.Kind) || !s.To[i / (d.Length / s.To.Length)].Set;
-                for (int k = 0; k < size && none; k++) none = s.Text[i + k].Length == 0;
+                // 일본 거리표는 번호와 노선 이름도 한 줄로 채우므로 지명 앞의 칸까지
+                for (int k = Faces.Miles(s.Kind) ? -Faces.NameAt(s.Kind) : 0; k < size && none; k++) none = s.Text[i + k].Length == 0;
                 if (none && i == Places.Key(s.Kind)) none = Places.Blank(s);
                 if (none) all |= 1 << i;
             }
@@ -436,10 +437,12 @@ namespace RoadManager.Roads
             }
             if (n == 1)
             {
-                bool blank = false;
+                // 세 갈래 교차로나 갈림목에는 없는 방향이 있어, 방향마다 적는 판은 모두 비었을 때만
+                bool blank = false, some = false, ways = s.Kind is Kind.KrGuide or Kind.JpGuide or Kind.JpAhead;
+                for (int i = 0; i < d.Length && ways; i++) some |= d[i].Name == "지명" && d[i].Group is "왼쪽" or "직진" or "오른쪽" && s.Text[i].Length > 0;
                 int row = s.To.Length > 0 ? d.Length / s.To.Length : 0, first = Faces.NameAt(s.Kind);
                 for (int i = 0; i < d.Length; i++)
-                    blank |= Auto(i) && !s.Hides(i) && s.Text[i].Length == 0 && (row > 0 ? i % row == first : d[i].Name == "지명" && Named(s.Kind, d, i) && !d[i].Group.EndsWith(Second));
+                    blank |= Auto(i) && !s.Hides(i) && s.Text[i].Length == 0 && (row > 0 ? i % row == first : d[i].Name == "지명" && Named(s.Kind, d, i) && !d[i].Group.EndsWith(Second) && !(some && d[i].Group is "왼쪽" or "직진" or "오른쪽"));
                 return blank ? "지명: 그쪽 길에서 이름 있는 분기점 · 나들목이나 구역을 못 찾았어요." : null;
             }
             if (n == 2)

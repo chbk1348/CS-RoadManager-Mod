@@ -15,7 +15,15 @@ namespace RoadManager.Signs
         static readonly Sign[] leds = new Sign[4];
         static float ledAt;
 
-        static Sign LedDraft => leds[(pane == Pane.FastLed ? 2 : 0) + (japan ? 1 : 0)] ??= Sign.New(Faces.Led(!japan, pane == Pane.FastLed));
+        static ref Sign LedDraft
+        {
+            get
+            {
+                int at = (pane == Pane.FastLed ? 2 : 0) + (japan ? 1 : 0);
+                leds[at] ??= Sign.New(Faces.Led(!japan, pane == Pane.FastLed));
+                return ref leds[at];
+            }
+        }
 
         /// <summary>지금 화면을 크게, 번갈아 나올 나머지를 그 옆에. 아래 줄에 직접 적는 문구.</summary>
         static void LedStage(Sign s, Rect at, Rect strip)
@@ -27,7 +35,7 @@ namespace RoadManager.Signs
                 Leds.Look(s);
             }
             var now = Leds.Turn(s);
-            var face = Leds.Face(s.Kind, null);
+            var face = LedShape(s.Kind);
             const float Name = Ux.Step4 + Ux.LineCaption;
             int rest = 0;
             foreach (var p in s.Pages)
@@ -76,12 +84,19 @@ namespace RoadManager.Signs
             if (Leds.Cut(s)) Small(w, "문구가 길어 뒤가 안 보여요. 적은 글은 그대로 남아 있어요.");
         }
 
+        const float Rim = Ux.Step4;
+
+        static readonly Plate[] ledShapes = new Plate[(int)Faces.Last + 1];
+
+        /// <summary>화면의 크기(그릴 때마다 새로 만들지 않게 종류마다 하나).</summary>
+        static Plate LedShape(Kind k) => ledShapes[(int)k] ??= Leds.Face(k, null);
+
+        static float LedTall(float wide, Kind k) => Mathf.Round((wide - Rim * 2f) * LedShape(k).H / LedShape(k).W) + Rim * 2f;
+
         /// <summary>화면 그림을 폭에 맞춰. tall = 차지한 높이.</summary>
         static void LedPicture(Rect r, Sign s, Page page, out float tall)
         {
-            const float Rim = Ux.Step4;
-            var face = Leds.Face(s.Kind, null);
-            tall = Mathf.Round((r.width - Rim * 2f) * face.H / face.W) + Rim * 2f;
+            tall = LedTall(r.width, s.Kind);
             if (!Draw.Repaint) return;
             var box = new Rect(r.x, r.y, r.width, tall);
             Draw.Round(box, Pal.MapTagInk, Rim);

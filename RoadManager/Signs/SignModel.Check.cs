@@ -59,14 +59,30 @@ namespace RoadManager.Signs
             // 모두 자동 채우기 되돌리기: 글은 채우기 전으로, 그 사이 바꾼 모양은 그대로 · 글을 고쳤으면 두기
             Sign blank = Sign.New(Kind.KrGuide), taken = blank.Copy();
             taken.Text[0] = "새솔";
-            var filled = (string[])taken.Text.Clone();
+            var filled = taken.Copy();
             taken.Blue = true;
             if (!taken.Unfill(blank, filled) || taken.Text[0] != "" || !taken.Blue) return "자동 채우기 되돌리기";
             taken = blank.Copy();
             taken.Text[0] = "손으로";
             if (taken.Unfill(blank, filled) || taken.Text[0] != "손으로") return "고친 글을 되돌림";
+            // 글은 그대로인데 목적지를 새로 찍은 것도 둠 · 거리만 달라진 것은 되돌림
+            Sign bare = Sign.New(Kind.KrMiles), done = bare.Copy();
+            done.To[0] = new Dest { Set = true, At = Vector3.one };
+            filled = done.Copy();
+            taken = done.Copy();
+            taken.To[0].At = Vector3.up;
+            if (taken.Unfill(bare, filled) || !taken.To[0].Set) return "새로 찍은 목적지를 되돌림";
+            done.To[0].Distance = 900;
+            if (!done.Unfill(bare, filled) || done.To[0].Set) return "거리를 잰 뒤 되돌리기";
+            // 일본 거리표에 번호만 적어 둔 줄은 빈 줄이 아님
+            var row = Sign.New(Kind.JpMiles);
+            row.Auto = 0;
+            row.Text[0] = "E6";
+            if ((Roads.Numbers.Empty(row) >> 3 & 1) != 0 || (Roads.Numbers.Empty(row) >> 9 & 1) == 0) return "번호만 적은 줄";
             string cut = CheckOff();
             if (cut != null) return "켜고 끄기: " + cut;
+            string list = CheckList();
+            if (list != null) return "목록: " + list;
             // 문형에서 길게 적은 일본 전광판 문구를 기둥으로 옮겨도 글 칸이 자르지 않음
             var led = Sign.New(Kind.JpLedGantry);
             led.Text[0] = "この先工事中速度落とせ注意";
@@ -185,6 +201,85 @@ namespace RoadManager.Signs
                                     if (site.Map[i] >= 0 && form.Text[site.Map[i]].Length > 0 && form.Hides(site.Map[i]) != (t[i].Length == 0)) return $"세트 {sets[n]} {form.Off} → {kind} 칸 {i}";
                             }
                 }
+            return null;
+        }
+
+        /// <summary>찾기 · 종류 · 확인 필요의 까닭 · 모양만 가져오기.</summary>
+        static string CheckList()
+        {
+            // 적은 글과 판에 보이는 글(일본어 · 로마자)에서 찾고, 고르는 칸의 열쇠 글은 안 찾음
+            var jp = Sign.New(Kind.JpGuide);
+            jp.Text[0] = "남산";
+            jp.Text[3] = "E6";
+            string hay = Editor.Hay(jp);
+            if (!Editor.Hit(hay, "남산") || !Editor.Hit(hay, "e6") || !Editor.Hit(hay, Reading.Japanese("남산")) || Editor.Hit(hay, "북항")) return "찾을 글";
+            jp.Text[2] = "qq";
+            if (Editor.Hit(Editor.Hay(jp), "qq")) return "고르는 칸을 찾음";
+            var mark = Sign.New(Kind.KrNotice);
+            if (!Editor.Hit(Editor.Hay(mark), mark.Title) || Editor.Hit(Editor.Hay(mark), mark.Text[0])) return "주의 표지의 이름";
+            var mile = Sign.New(Kind.KrMiles);
+            if (Editor.Group(mile) != 1 || Editor.Group(mark) != 3 || Editor.Group(Sign.New(Kind.JpLedPost)) != 4 || Editor.Group(Sign.New(Kind.KrGantry)) != 2 || Editor.Group(Sign.New(Kind.JpEnter)) != 1 || Editor.Group(Sign.New(Kind.KrRoads)) != 1) return "종류";
+            mile.Fast = true;
+            if (Editor.Group(mile) != 2) return "고속도로 이정표";
+            // 까닭: 못 찾은 길이 먼저 · 끊긴 줄은 다 잰 뒤에만 · 빈 칸은 저절로 채울 칸이면서 켜 둔 것만
+            mile = Sign.New(Kind.KrMiles, true);
+            for (int i = 0; i < mile.To.Length; i++) mile.To[i] = new Dest { Set = true, Distance = i == 1 ? 0 : 500 };
+            if (Editor.Ail(mile, Editor.Ails(mile, false)) != "남산까지 길이 끊겼어요" || Editor.Ails(mile, true) != 0) return "끊긴 길 " + Editor.Ails(mile, false);
+            mile.Text[3] = "";
+            mile.Auto = 0;
+            if (Editor.Ail(mile, Editor.Ails(mile, false)) != "목적지 2까지 길이 끊겼어요") return "이름 없는 목적지";
+            mile.Astray = true;
+            if (Editor.Ail(mile, Editor.Ails(mile, false)) != "서 있던 길을 못 찾아요") return "없어진 길";
+            var guide = Sign.New(Kind.KrGuide);
+            if (Editor.Ail(guide, Editor.Ails(guide, false)) != "노선 번호가 비어 있어요") return "빈 번호";
+            guide.Off = Piece.Route;
+            if (Editor.Ail(guide, Editor.Ails(guide, false)) != "지명이 비어 있어요") return "꺼 둔 번호";
+            // 세 갈래 교차로: 없는 방향은 비어 있는 것이 맞음
+            guide.Text[0] = "강변";
+            if (Editor.Ails(guide, false) != 0) return "없는 방향";
+            var ahead = Sign.New(Kind.JpAhead, true);
+            ahead.Auto = Roads.Numbers.Slots(Kind.JpAhead);
+            ahead.Text[8] = ahead.Text[9] = "";
+            if (Editor.Ails(ahead, false) != 0) return "일본 분기점 예고의 없는 쪽 " + Editor.Ails(ahead, false);
+            guide.Text[0] = "";
+            guide.Auto = 0;
+            if (Editor.Ails(guide, false) != 0) return "손으로 비운 칸";
+            var road = Sign.New(Kind.JpStreet);
+            if (Editor.Ail(road, Editor.Ails(road, false)) != "도로 이름이 비어 있어요") return "빈 도로 이름";
+            // 모양만 가져오기: 글 · 이어진 노선 · 거리 · 자리 · 세트는 안 따라오고, 새 판을 고쳐도 원본은 그대로
+            for (var k = Kind.KrGuide; k <= Faces.Last; k++)
+            {
+                if (!Faces.Placed(k)) continue;
+                var s = Sign.New(k, true);
+                var d = Faces.Defs(k);
+                s.Blue = s.Etc = s.Ahead = true;
+                s.Off = Faces.Parts(k);
+                s.Show = 5;
+                s.Period = 9;
+                s.Set = s.Place = 3;
+                s.Distance = 700;
+                s.Auto = 0;
+                s.Turn = 20f;
+                s.At = s.Shift = Vector3.one;
+                s.Goal = new Dest { Set = true };
+                s.Link[0] = 4;
+                for (int i = 0; i < s.To.Length; i++) s.To[i] = new Dest { Set = true, Distance = 900 };
+                for (int i = 0; i < d.Length; i++)
+                    if (d[i].Type is Field.Turn or Field.Shop or Field.Mark) s.Text[i] = "고름";
+                string was = string.Join("|", s.Text), shot = Editor.ShotCheck(s) ?? Editor.ShotCheck(Sign.New(k, true)) ?? Editor.ShotCheck(Sign.New(k));
+                if (shot != null) return k + " " + shot;
+                var made = s.Alike();
+                if (made.Kind != k || !made.Blue || !made.Etc || !made.Ahead || made.Off != s.Off || made.Show != 5 || made.Period != 9) return "모양이 다름 " + k;
+                if (made.Set != 0 || made.Place != 0 || made.Distance != 0 || made.Goal.Set || made.Turn != 0f || made.Shift != Vector3.zero || made.At != Vector3.zero || made.Auto != Roads.Numbers.Slots(k) || made.Link[0] != 0) return "모양 말고도 따라옴 " + k;
+                foreach (var t in made.To)
+                    if (t.Set || t.Distance != 0) return "목적지가 따라옴 " + k;
+                for (int i = 0; i < d.Length; i++)
+                {
+                    if (made.Text[i] != (d[i].Type is Field.Turn or Field.Shop or Field.Mark ? "고름" : "")) return "글이 따라옴 " + k + " " + i;
+                    made.Text[i] = "새로";
+                }
+                if (string.Join("|", s.Text) != was) return "원본이 바뀜 " + k;
+            }
             return null;
         }
 

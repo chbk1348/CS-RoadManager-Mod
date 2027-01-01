@@ -692,7 +692,11 @@ namespace RoadManager.Roads
         internal static void Refresh(Place p)
         {
             foreach (var s in SignSave.All)
-                if (s.Place == p.Id && Write(s, p)) World.Free(s);
+            {
+                if (s.Place != p.Id || !Write(s, p)) continue;
+                World.Free(s);
+                Editor.Relist();
+            }
         }
 
         internal static int Count(Place p)

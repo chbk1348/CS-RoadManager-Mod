@@ -245,13 +245,18 @@ namespace RoadManager.Signs
                 made.Text[i] = live;
                 faint &= ~(1 << i);
             }
-            if (!Faces.Gantry(s.Kind)) return made;
-            made.Lanes = Mathf.Clamp(s.Lanes == 0 ? 3 : s.Lanes, 2, 4);
-            made.LaneR = made.Lanes * 1.8f;
-            made.LaneL = -made.LaneR;
-            made.PostR = made.LaneR + 1.9f;
-            made.PostL = -made.PostR;
+            if (Faces.Gantry(s.Kind)) Widen(made);
             return made;
+        }
+
+        /// <summary>그림으로 보일 문형: 서 있는 길과 상관없이 표준 차로 폭으로.</summary>
+        static void Widen(Sign s)
+        {
+            s.Lanes = Mathf.Clamp(s.Lanes == 0 ? 3 : s.Lanes, 2, 4);
+            s.LaneR = s.Lanes * 1.8f;
+            s.LaneL = -s.LaneR;
+            s.PostR = s.LaneR + 1.9f;
+            s.PostL = -s.PostR;
         }
 
         /// <summary>창에 그릴 판들.</summary>
