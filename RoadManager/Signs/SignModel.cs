@@ -295,7 +295,7 @@ namespace RoadManager.Signs
             if (Faces.Post(s.Kind)) return new[] { new Panel { Plate = Faces.Post(s.Text[0], Faces.Korean(s.Kind)), Width = 0.6f, Y = 1.1f, Z = -0.065f } };
             if (s.Kind == Kind.KrOut)
             {
-                var p = Faces.KrOut(s.Text, s.ExitLeft);
+                var p = Faces.KrOut(Reading.Shown(s), s.ExitLeft);
                 return new[] { new Panel { Plate = p, Width = p.Meters, Y = 1.5f + Lift(s), Z = -0.1f } };
             }
             if (Faces.Small(s.Kind))
@@ -334,7 +334,7 @@ namespace RoadManager.Signs
             {
                 float from = left ? laneL : cut, to = left ? cut : laneR;
                 if (kor && to - from < 4.6f) { if (left) from = Mathf.Max(from - 1f, s.PostL + 0.3f); else to = Mathf.Min(to + 1f, s.PostR - 0.3f); } // 갓길 위까지, 기둥 안에서
-                var p = Hang(kor ? Faces.KrExit(f, 7, false, s.DistanceText, left, 11) : Faces.JpGore(f, !left), from, to);
+                var p = Hang(kor ? Faces.KrExit(f, 7, false, s.Shown, left, 11) : Faces.JpGore(f, !left), from, to);
                 list.Add(p);
                 if (kor && (f[5].Length > 0 || f[6].Length > 0))
                 {
@@ -352,7 +352,7 @@ namespace RoadManager.Signs
             if (!kor && (f[12].Length > 0 || f[13].Length > 0))
             {
                 // 두 판 사이가 비면 그 사이, 좁으면 판 위
-                var t = Faces.JpTag(f, s.DistanceText);
+                var t = Faces.JpTag(f, s.Shown);
                 float tall = 0f, mid = 0f, gap = 0f;
                 foreach (var p in list) { tall = Mathf.Max(tall, p.Plate.Tall(p.Width)); mid += p.X / list.Count; }
                 if (list.Count == 2)
@@ -431,36 +431,36 @@ namespace RoadManager.Signs
             }
             switch (s.Kind)
             {
-                case Kind.KrGuide: Put(Faces.KrGuide(f, s.Blue, s.DistanceText)); break;
+                case Kind.KrGuide: Put(Faces.KrGuide(f, s.Blue, s.Shown)); break;
                 case Kind.JpGuide: Put(Faces.JpGuide(f)); break;
-                case Kind.JpAhead: Put(Faces.JpAhead(f, s.DistanceText)); break;
+                case Kind.JpAhead: Put(Faces.JpAhead(f, s.Shown)); break;
                 case Kind.KrEntry: Put(Faces.KrEntry(f)); break;
                 case Kind.JpEnter: Put(Faces.JpEnter(f)); break;
                 case Kind.KrOut: Put(Faces.KrOut(f, s.ExitLeft)); break;
                 case Kind.KrExitPole:
-                    Put(Faces.KrExit(f, 7, false, s.DistanceText, s.ExitLeft, 11));
+                    Put(Faces.KrExit(f, 7, false, s.Shown, s.ExitLeft, 11));
                     if (f[5].Length > 0 || f[6].Length > 0) Put(Faces.KrTag(f, 5));
                     break;
                 case Kind.JpExitPole:
                     Put(Faces.JpGore(f, !s.ExitLeft));
-                    if (f[12].Length > 0 || f[13].Length > 0) Put(Faces.JpTag(f, s.DistanceText));
+                    if (f[12].Length > 0 || f[13].Length > 0) Put(Faces.JpTag(f, s.Shown));
                     break;
                 case Kind.KrFork:
-                    Put(Faces.KrFork(f, s.DistanceText));
+                    Put(Faces.KrFork(f, s.Shown));
                     if (f[10].Length > 0 || f[11].Length > 0) Put(Faces.KrTag(f, 10));
                     break;
-                case Kind.KrRest: Put(Faces.KrRest(f, s.DistanceText, s.ExitLeft)); break;
+                case Kind.KrRest: Put(Faces.KrRest(f, s.Shown, s.ExitLeft)); break;
                 case Kind.JpRest:
-                    Put(Faces.JpRestName(f, s.DistanceText));
+                    Put(Faces.JpRestName(f, s.Shown));
                     Put(Faces.JpRest(f));
                     break;
-                case Kind.KrToll: Put(Faces.KrToll(f, s.DistanceText)); break;
-                case Kind.JpToll: Put(Faces.JpToll(f, s.DistanceText)); break;
+                case Kind.KrToll: Put(Faces.KrToll(f, s.Shown)); break;
+                case Kind.JpToll: Put(Faces.JpToll(f, s.Shown)); break;
                 case Kind.KrStreet: Put(Faces.KrStreet(f)); break;
                 case Kind.KrRoads: Put(Faces.KrRoads(f)); break;
                 case Kind.KrMiles: Put(Faces.KrMiles(f, s.To)); break;
                 case Kind.KrAhead:
-                    Put(Faces.KrExit(f, 0, true, s.DistanceText, s.ExitLeft));
+                    Put(Faces.KrExit(f, 0, true, s.Shown, s.ExitLeft));
                     if (f[6].Length > 0 || f[7].Length > 0) Put(Faces.KrTag(f, 6));
                     break;
                 default:
@@ -877,7 +877,7 @@ namespace RoadManager.Signs
             return !rough && shape.V.Count > 65000 ? Frame(s, panels, true, shape) : shape;
         }
 
-        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.Reach(false), s.Reach(true), s.ExitLeft ? 1f : 0f, s.Etc ? 1f : 0f };
+        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.Reach(false), s.Reach(true), s.ExitLeft ? 1f : 0f, s.Etc ? 1f : 0f, (int)s.Off };
 
         /// <summary>목적지까지 잰 거리들을 한 값으로(하나라도 바뀌면 달라짐).</summary>
         static float Miles(Sign s)
@@ -889,7 +889,7 @@ namespace RoadManager.Signs
 
         public bool Fits(Sign s)
         {
-            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.Reach(false), 0.05f) && Same(14, s.Reach(true), 0.05f) && Same(15, s.ExitLeft ? 1f : 0f) && Same(16, s.Etc ? 1f : 0f);
+            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.Reach(false), 0.05f) && Same(14, s.Reach(true), 0.05f) && Same(15, s.ExitLeft ? 1f : 0f) && Same(16, s.Etc ? 1f : 0f) && Same(17, (int)s.Off);
         }
 
         bool Same(int i, float v, float slack = 0.01f) => Mathf.Abs(shape[i] - v) <= slack;

@@ -143,6 +143,7 @@ namespace RoadManager.Signs
                     s.Kind = made.Kind;
                     s.Text = made.Text;
                     s.Link = made.Link;
+                    s.Off = made.Off;
                     Changed();
                 }
             }
@@ -158,18 +159,34 @@ namespace RoadManager.Signs
             }
             if (gore && !Faces.Twin(s.Kind))
             {
-                Segmented.In(Capped("나가는 곳까지 거리", w), Marks, s.Ahead ? 1 : 0, out int c, true);
-                if (c >= 0 && c == 1 != s.Ahead)
+                bool on = s.Ahead && (s.Off & Piece.Far) == 0;
+                if (SwitchRow(w, "나가는 곳까지 거리", on))
                 {
-                    s.Ahead = c == 1;
-                    if (!s.Ahead) s.Distance = 0;
-                    else if (pane == Pane.List) Route.Again(s);
+                    // 잰 거리는 두고 가리기만: 켜면 바로 보임
+                    if (on) s.Off |= Piece.Far;
+                    else s.Off &= ~Piece.Far;
+                    if (!s.Ahead)
+                    {
+                        s.Ahead = true;
+                        if (pane == Pane.List) Route.Again(s);
+                    }
                     Changed();
                 }
             }
             if (Faces.Etc(s.Kind) && SwitchRow(w, "ETC 전용 판", s.Etc))
             {
                 s.Etc = !s.Etc;
+                Changed();
+            }
+            var parts = Faces.Parts(s.Kind);
+            if (gore) parts &= ~Piece.Far;
+            for (int i = 0; i < 8; i++)
+            {
+                var part = (Piece)(1 << i);
+                if ((parts & part) == 0 || !SwitchRow(w, Faces.Called(s.Kind, part), (s.Off & part) == 0)) continue;
+                s.Off ^= part;
+                StopTyping(); // 적던 칸이 꺼질 수 있음
+                GUIUtility.keyboardControl = 0;
                 Changed();
             }
             if (!OnSet && !Numbers.Any(s.Kind)) return;
@@ -231,6 +248,7 @@ namespace RoadManager.Signs
 
         static float Wide(Sign s, FieldDef[] d, int i, bool kor)
         {
+            if (s.Hides(i)) return 0f;
             switch (d[i].Type)
             {
                 case Field.Route: return 168f + (Suiting(kor, 2).Length > 0 ? Gap + 144f : 0f);

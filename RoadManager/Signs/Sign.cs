@@ -49,6 +49,8 @@ namespace RoadManager.Signs
         public bool ExitLeft;
         /// <summary>일본: ETC 전용 판을 덧닮(Faces.Etc 인 종류만).</summary>
         public bool Etc;
+        /// <summary>판에서 끈 것. 글은 남으므로 켜면 돌아옴.</summary>
+        public Piece Off;
         /// <summary>판 폭 상한(m).</summary>
         public float Room;
         /// <summary>문형: 두 기둥의 옆 자리(차가 가는 쪽의 오른쪽이 +)와 발 높이 차이.</summary>
@@ -120,6 +122,7 @@ namespace RoadManager.Signs
             bool fork = Kind == Kind.KrAhead;
             var s = Copy();
             s.Kind = fork ? Kind.KrFork : Kind.KrAhead;
+            s.Off &= Faces.Parts(s.Kind);
             var d = Faces.Defs(s.Kind);
             s.Text = new string[d.Length];
             s.Link = new int[d.Length];
@@ -169,6 +172,12 @@ namespace RoadManager.Signs
         }
 
         public string DistanceText => Far(Distance);
+
+        /// <summary>판에 적을 거리.</summary>
+        public string Shown => (Off & Piece.Far) != 0 ? "" : DistanceText;
+
+        /// <summary>꺼 둔 칸.</summary>
+        public bool Hides(int i) => (Faces.Owns(Kind)[i] & Off) != 0;
 
         public static string Far(int m) => m <= 0 ? "" : m < 1000 ? m + "m" : (m / 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "km";
 
@@ -224,6 +233,7 @@ namespace RoadManager.Signs
             w.Write(Auto);
             w.Write(ExitLeft);
             w.Write(Etc);
+            w.Write((byte)Off);
         }
 
         public static Sign Read(BinaryReader r)
@@ -306,6 +316,7 @@ namespace RoadManager.Signs
             // 나가는 쪽을 저장하기 전: 그때 그리던 모양(문형과 일본형은 기둥 쪽, 한국 기둥은 늘 오른쪽). 도구를 열면 길을 보고 다시 정함
             s.ExitLeft = r.BaseStream.Position < r.BaseStream.Length ? r.ReadBoolean() : s.Left && (Faces.Gantry(s.Kind) || s.Kind == Kind.JpExitPole);
             if (r.BaseStream.Position < r.BaseStream.Length) s.Etc = r.ReadBoolean();
+            if (r.BaseStream.Position < r.BaseStream.Length) s.Off = (Piece)r.ReadByte() & Faces.Parts(s.Kind);
             return s;
         }
     }

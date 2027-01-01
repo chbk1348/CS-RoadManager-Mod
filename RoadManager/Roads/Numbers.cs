@@ -428,7 +428,7 @@ namespace RoadManager.Roads
                 {
                     int size = Links.Slot(d, i);
                     if (size == 0) continue;
-                    any |= Auto(i);
+                    any |= Auto(i) && !s.Hides(i);
                     for (int k = 0; k < size; k++)
                         if (s.Text[i + k].Length > 0) return null;
                 }
@@ -439,13 +439,13 @@ namespace RoadManager.Roads
                 bool blank = false;
                 int row = s.To.Length > 0 ? d.Length / s.To.Length : 0, first = Faces.NameAt(s.Kind);
                 for (int i = 0; i < d.Length; i++)
-                    blank |= Auto(i) && s.Text[i].Length == 0 && (row > 0 ? i % row == first : d[i].Name == "지명" && Named(s.Kind, d, i) && !d[i].Group.EndsWith(Second));
+                    blank |= Auto(i) && !s.Hides(i) && s.Text[i].Length == 0 && (row > 0 ? i % row == first : d[i].Name == "지명" && Named(s.Kind, d, i) && !d[i].Group.EndsWith(Second));
                 return blank ? "지명: 그쪽 길에서 이름 있는 분기점 · 나들목이나 구역을 못 찾았어요." : null;
             }
             if (n == 2)
             {
                 int key = Places.Key(s.Kind);
-                return key >= 0 && Auto(key) && Places.Blank(s) && !Faces.Stop(s.Kind) ? "분기점 · 나들목 이름: 앞길의 갈림목에 이름이 없어요. '분기점 · 나들목'에서 적으면 채워져요." : null;
+                return key >= 0 && Auto(key) && !s.Hides(key) && Places.Blank(s) && !Faces.Stop(s.Kind) ? "분기점 · 나들목 이름: 앞길의 갈림목에 이름이 없어요. '분기점 · 나들목'에서 적으면 채워져요." : null;
             }
             // 한 벌로 세운 것은 글을 그 틀에서 정함
             return s.Set == 0 && (Slots(s.Kind) & ~s.Auto) != 0 ? "직접 적은 칸은 그대로 둬요. 자동 채우기를 누르면 그 칸도 다시 채워요." : null;

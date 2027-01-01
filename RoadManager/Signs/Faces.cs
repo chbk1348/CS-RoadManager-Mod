@@ -8,6 +8,10 @@ namespace RoadManager.Signs
 
     internal enum Field { Text, Roman, Route, Number, Side, Place, Turn, Shop, Mark }
 
+    /// <summary>판에서 켜고 끄는 것. 세이브에 비트로 남으므로 차례를 바꾸지 않음.</summary>
+    [Flags]
+    internal enum Piece : byte { Route = 1, Tag = 2, Far = 4, Side = 8, Roman = 16, Second = 32, Goal = 64, Fast = 128 }
+
     /// <summary>입력칸 하나.</summary>
     internal struct FieldDef
     {
@@ -250,6 +254,54 @@ namespace RoadManager.Signs
 
         public static bool Gantry(Kind k) => k is Kind.KrGantry or Kind.JpGantry or Kind.KrLedGantry or Kind.JpLedGantry;
 
+        // ---------------- 켜고 끄기
+
+        static readonly Piece[][] owns = new Piece[defs.Length][];
+
+        /// <summary>칸마다 딸린 것들(하나라도 끄면 그 칸을 안 그림).</summary>
+        public static Piece[] Owns(Kind k)
+        {
+            if (owns[(int)k] != null) return owns[(int)k];
+            var d = Defs(k);
+            var all = new Piece[d.Length];
+            for (int i = 0; i < d.Length; i++)
+            {
+                string g = d[i].Group;
+                if (d[i].Type == Field.Roman) all[i] |= Piece.Roman;
+                if (g.EndsWith("둘째")) all[i] |= Piece.Second;
+                if (g is "나들목" or "분기점" or "이름판" || g == "입구" && d[i].Type == Field.Number) all[i] |= Piece.Tag;
+                if (k == Kind.JpGuide && g == "고속도로") all[i] |= Piece.Fast;
+                if (Street(k) && (g == "목적지" || d[i].Name == "목적지")) all[i] |= Piece.Goal;
+                // 방위는 노선 표시 위에 얹힘(만나는 길의 양쪽 방향은 따로)
+                if (d[i].Type == Field.Side) all[i] |= Street(k) ? Piece.Side : Piece.Side | Piece.Route;
+                if (k == Kind.JpMiles && i % 6 < 3) all[i] |= Piece.Route;
+                int size = Roads.Links.Slot(d, i);
+                for (int n = 0; n < size; n++) all[i + n] |= Piece.Route;
+            }
+            return owns[(int)k] = all;
+        }
+
+        /// <summary>이 종류에서 켜고 끌 수 있는 것.</summary>
+        public static Piece Parts(Kind k)
+        {
+            Piece all = k == Kind.KrGuide || Exit(k) || Gore(k) || Stop(k) || k is Kind.JpExitSet or Kind.KrExitSet or Kind.KrGateSet ? Piece.Far : 0;
+            foreach (var o in Owns(k)) all |= o;
+            return all;
+        }
+
+        /// <summary>창에 보일 이름.</summary>
+        public static string Called(Kind k, Piece p) => p switch
+        {
+            Piece.Route => k == Kind.JpMiles ? "번호" : "노선 표시",
+            Piece.Tag => k is Kind.JpEnter or Kind.JpGateSet ? "입구 번호" : k == Kind.KrOut ? "나들목 번호" : k == Kind.JpAhead ? "분기점 이름" : "이름판",
+            Piece.Far => "거리",
+            Piece.Side => "방위",
+            Piece.Roman => "로마자",
+            Piece.Second => "둘째 지명",
+            Piece.Goal => "목적지",
+            _ => "고속도로 이름",
+        };
+
         // ---------------- 부품
 
         static Plate Board(float w, float h, uint ground, float meters, float radius, Action<Painter> draw) => new()
@@ -269,6 +321,18 @@ namespace RoadManager.Signs
             p.Text(x, y, size, f[i], color, align, max, thin);
             p.Key = -1;
         }
+
+        /// <summary>이름과 그 아래(gap) 로마자. 로마자가 없으면 이름을 가운데로 내림. most = 로마자의 폭 상한(0 = max).</summary>
+        static void Pair(Painter p, string[] f, int i, float x, float y, float size, float gap, float small, int align, float max, bool thin = true, uint color = W, float most = 0f)
+        {
+            Txt(p, f, i, x, f[i + 1].Length > 0 ? y : y + gap * 0.5f, size, align, max, false, color);
+            Txt(p, f, i + 1, x, y + gap, small, align, most > 0f ? most : max, thin, color);
+        }
+
+        static bool Marked(string[] f, int type) => f[type].Length > 0 && f[type + 1].Length > 0;
+
+        /// <summary>노선 표시 자리에 그릴 것이 있음(번호 없이 방위만 고른 것도).</summary>
+        static bool Marked(string[] f, int type, int side) => Marked(f, type) || side >= 0 && f[side].Length > 0;
 
         /// <summary>한국 노선 표시: e = 고속도로 방패, n = 국도 타원.</summary>
         static void KrRoute(Painter p, string[] f, int type, int no, float x, float y, float h)
@@ -327,7 +391,7 @@ namespace RoadManager.Signs
         {
             bool l = f[0].Length > 0, r = f[10].Length > 0, two = f[4].Length > 0 && f[8].Length > 0, up = f[4].Length > 0 || f[8].Length > 0;
             float c = l ? 200f : 120f, t = two ? 84f : 62f;
-            if (up || l || r) p.Way($"M{c} 172V{(up ? t + 14f : 142f)}", 10f, W);
+            if (up || l || r) p.Way($"M{c} {(dist.Length > 0 ? 172f : 184f)}V{(up ? t + 14f : 142f)}", 10f, W);
             if (up) Head(p, c, t, 0f, 10f);
             if (l) { p.Way($"M{c} 142H{c - 67f}", 10f, W); Head(p, c - 82f, 142f, -90f, 10f); }
             if (r) { p.Way($"M{c} 142H{c + 67f}", 10f, W); Head(p, c + 82f, 142f, 90f, 10f); }
@@ -345,16 +409,14 @@ namespace RoadManager.Signs
             if (l)
             {
                 KrRoute(p, f, 2, 3, c - 40f, 142f, f[2] == "e" ? 30f : 23f);
-                Txt(p, f, 0, 62f, 136f, 28f, 0, 104f);
-                Txt(p, f, 1, 62f, 160f, 20f, 0, 104f, true);
+                Pair(p, f, 0, 62f, 136f, 28f, 24f, 20f, 0, 104f);
             }
             if (r)
             {
                 KrRoute(p, f, 12, 13, c + 40f, 142f, f[12] == "e" ? 30f : 23f);
                 float x = l ? 338f : 212f, m = l ? 104f : 174f;
                 int al = l ? 0 : -1;
-                Txt(p, f, 10, x, 136f, 28f, al, m);
-                Txt(p, f, 11, x, 160f, 20f, al, m, true);
+                Pair(p, f, 10, x, 136f, 28f, 24f, 20f, al, m);
             }
             p.Text(c, 192f, 20f, dist, W, 0, 90f, true);
         });
@@ -383,8 +445,11 @@ namespace RoadManager.Signs
             if (r) { p.Way($"M{c} 156H{c + 60f}", 11f, W); Head(p, c + 76f, 156f, 90f, 11f); }
             void Name(int i, float x, float y, float max)
             {
+                // 목적지나 로마자가 없으면 남은 것을 가운데로
+                if (f[i + 2].Length == 0) y -= 16f;
+                else if (f[i + 1].Length == 0) y += 8f;
                 Goal(p, f, i + 2, x, y, max);
-                Txt(p, f, i, x, y + 39f, 25f, 0, max);
+                Txt(p, f, i, x, y + 39f + (f[i + 2].Length + f[i + 1].Length == 0 ? 8f : 0f), 25f, 0, max);
                 Txt(p, f, i + 1, x, y + 56f, 15f, 0, max, true);
             }
             Name(3, c, 24f, 190f);
@@ -437,10 +502,14 @@ namespace RoadManager.Signs
                         p.Text(x + d * 23f, c + 7f, 20f, f[i].Substring(f[i].Length - 1), W, 0, 0f, true);
                         p.Key = -1;
                     }
-                    Way(7, 55f, 1f);
+                    // 노선 표시나 방위가 없으면 그 자리까지 이름에 내줌
+                    bool mark = Marked(f, 2), l = f[7].Length > 0, r = f[8].Length > 0;
+                    float from = mark ? 55f : 20f;
+                    Way(7, from, 1f);
                     Way(8, 318f, -1f);
-                    Txt(p, f, 0, 186f, c + 3f, 31f, 0, 190f);
-                    Txt(p, f, 1, 186f, c + 25f, 20f, 0, 190f, true);
+                    bool whole = mark && l && r;
+                    float a = whole ? 91f : l ? from + 36f : mark ? 52f : 14f, b = whole ? 281f : r ? 282f : 330f;
+                    Pair(p, f, 0, (a + b) * 0.5f, c + 3f, 31f, 22f, 20f, 0, b - a);
                 },
             };
         }
@@ -454,8 +523,7 @@ namespace RoadManager.Signs
             {
                 p.Way("M4.5 44L24 4H268L287.5 44L268 84H24Z", 2f, W);
                 p.Path("M40 9H252L263 44L252 79H40L29 44Z", W);
-                Txt(p, f, 0, 146f, 48f, 38f, 0, 210f, false, JpBlue);
-                Txt(p, f, 1, 146f, 71f, 23f, 0, 210f, true, JpBlue);
+                Pair(p, f, 0, 146f, 48f, 38f, 23f, 23f, 0, 210f, true, JpBlue);
             },
         };
 
@@ -563,12 +631,10 @@ namespace RoadManager.Signs
             {
                 p.Rect(x - 83f, y - 35f, 166f, 60f, W);
                 p.Rect(x - 81f, y - 33f, 162f, 56f, JpGreen);
-                Txt(p, f, i, x, y - 6f, 29f, 0, 150f);
-                Txt(p, f, i + 1, x, y + 16f, 18f, 0, 150f, true);
+                Pair(p, f, i, x, y - 6f, 29f, 22f, 18f, 0, 150f);
                 return;
             }
-            Txt(p, f, i, x, y, 35f, 0, 176f);
-            Txt(p, f, i + 1, x, y + 23f, 21f, 0, 176f, true);
+            Pair(p, f, i, x, y, 35f, 23f, 21f, 0, 176f);
         }
 
         public static Plate JpGuide(string[] f)
@@ -595,8 +661,7 @@ namespace RoadManager.Signs
                     {
                         p.Rect(248.75f, 12.75f, 188.5f, 72.5f, W);
                         p.Rect(251.25f, 15.25f, 183.5f, 67.5f, JpGreen);
-                        Txt(p, f, 4, 343f, 49f, 35f, 0, 170f);
-                        Txt(p, f, 5, 343f, 75f, 22f, 0, 170f, true);
+                        Pair(p, f, 4, 343f, 49f, 35f, 26f, 22f, 0, 170f);
                     }
                     for (int s = 0; s < 2; s++)
                     {
@@ -631,12 +696,14 @@ namespace RoadManager.Signs
         /// <summary>423-5 나가는 곳(갈라지는 끝에 낮게 섬). left = 왼쪽으로 나감(화살표와 번호의 자리를 바꿈).</summary>
         public static Plate KrOut(string[] f, bool left) => Board(300f, 120f, KrGreen, 2.4f, 8f, p =>
         {
-            float x = left ? 66f : 92f;
-            p.Rect(left ? 221f : 9f, 9f, 70f, 102f, Ink);
+            bool no = f[0].Length > 0;
+            // 번호가 없으면 글과 화살표를 가운데로
+            float move = no ? 0f : left ? 36f : -36f, x = (left ? 66f : 92f) + move;
+            if (no) p.Rect(left ? 221f : 9f, 9f, 70f, 102f, Ink);
             Txt(p, f, 0, left ? 256f : 44f, 76f, 46f, 0, 58f, true);
             p.Text(x, 52f, 36f, "나가는 곳", W, -1, 146f);
             p.Text(x, 98f, 36f, "Exit", W, -1, 0f, true);
-            Arrow(p, ExitArrow, left ? 44f : 256f, 96f, 42f, left ? -45f : 45f);
+            Arrow(p, ExitArrow, (left ? 44f : 256f) + move, 96f, 42f, left ? -45f : 45f);
         });
 
         /// <summary>425-4 진입부: 지명 하나나 둘, 아래에 들어가는 쪽 화살표.</summary>
@@ -644,13 +711,13 @@ namespace RoadManager.Signs
         {
             KrRoute(p, f, 1, 2, 54f, 92f, KrMark(f, 1, 60f));
             KrSide(p, f, 0, 54f, 92f, 60f);
-            bool l = f[7] == "l";
-            float y = f[3].Length > 0 && f[5].Length > 0 ? 46f : 80f;
+            bool l = f[7] == "l", two = f[3].Length > 0 && f[5].Length > 0, mark = Marked(f, 1, 0) || l && two; // 왼쪽 화살표 위로는 한 줄만
+            float x = mark ? 100f : 22f, max = 230f - x;
+            float y = two ? 46f : 80f;
             for (int i = 3; i <= 5; i += 2)
             {
                 if (f[i].Length == 0) continue;
-                Txt(p, f, i, 100f, y, 36f, -1, 130f);
-                Txt(p, f, i + 1, 100f, y + 32f, 28f, -1, !l && y > 100f ? 66f : 130f, true); // 오른쪽 화살표 앞에서 멈춤
+                Pair(p, f, i, x, y, 36f, 32f, 28f, -1, max, most: !l && y > 100f ? 166f - x : max); // 오른쪽 화살표 앞에서 멈춤
                 y += 78f;
             }
             Arrow(p, ExitArrow, l ? 64f : 184f, 186f, 62f, l ? -45f : 45f);
@@ -665,16 +732,19 @@ namespace RoadManager.Signs
                 float x = w * 0.5f, big = lanes < 3 ? 66f : 72f, mx = x - (lanes < 3 ? 44f : 96f), my = lanes < 3 ? 82f : 86f, h = KrMark(f, 1, big);
                 KrRoute(p, f, 1, 2, mx, my, h);
                 KrSide(p, f, 0, mx, my, big);
+                bool mark = Marked(f, 1, 0);
                 if (lanes < 3)
                 {
-                    Txt(p, f, 3, x, 78f, 44f, -1, 112f);
-                    Txt(p, f, 4, x, 120f, 34f, -1, 112f, true);
+                    if (mark) Pair(p, f, 3, x, 78f, 44f, 42f, 34f, -1, 112f);
+                    else Pair(p, f, 3, x, 72f, 44f, 42f, 34f, 0, w - 36f);
                 }
                 else
                 {
                     float t = Math.Min(p.Width(f[3], 48f), w * 0.5f - 10f);
-                    Txt(p, f, 3, x - 46f, 100f, 48f, -1, w * 0.5f - 10f);
-                    Txt(p, f, 4, x - 38f + t, 100f, 34.5f, -1, w * 0.5f + 20f - t, true);
+                    // 노선 표시나 로마자가 없으면 남은 글을 가운데로(노선 표시가 있으면 그것까지 셈해 조금만)
+                    float roman = f[4].Length > 0 ? Math.Min(p.Width(f[4], 34.5f, true), w * 0.5f + 20f - t) + 8f : 0f, at = mark ? x - 46f : x - (t + roman) * 0.5f;
+                    Txt(p, f, 3, at, 100f, 48f, -1, w * 0.5f - 10f);
+                    Txt(p, f, 4, at + 8f + t, 100f, 34.5f, -1, w * 0.5f + 20f - t, true);
                 }
                 for (int i = 0; i < lanes; i++) Arrow(p, LaneArrow, w * (0.5f + (i - (lanes - 1) * 0.5f) / (lanes * 0.96f)), 140f, 46f, 180f);
             });
@@ -691,15 +761,18 @@ namespace RoadManager.Signs
                 p.Push(left ? two ? 100f : 74f : 0f, 0f);
                 KrRoute(p, f, at, at + 1, 56f, y, KrMark(f, at, 66f));
                 if (side >= 0) KrSide(p, f, side, 56f, y, 66f);
+                // 노선 표시가 없으면 그 자리부터 글
+                bool mark = Marked(f, at, side);
                 if (two)
                 {
-                    KrLine(p, f, at + 2, 100f, 82f, 44f, 196f);
-                    KrLine(p, f, at + 4, 100f, 140f, 44f, 196f);
+                    float x = mark ? 100f : 24f;
+                    KrLine(p, f, at + 2, x, 82f, 44f, 296f - x);
+                    KrLine(p, f, at + 4, x, 140f, 44f, 296f - x);
                 }
                 else
                 {
-                    Txt(p, f, at + 2, 102f, 88f, 46f, -1, 108f);
-                    Txt(p, f, at + 3, 102f, 134f, 36f, -1, 112f, true);
+                    float x = mark ? 102f : 24f;
+                    Pair(p, f, at + 2, x, 88f, 46f, 46f, 36f, -1, 210f - x, most: 214f - x);
                 }
                 p.Pop();
                 float turn = left ? -45f : 45f;
@@ -717,8 +790,7 @@ namespace RoadManager.Signs
             float y = mark ? 172f : 132f;
             if (mark) KrRoute(p, f, 1, 2, 184f, 92f, KrMark(f, 1, 70f));
             if (mark) KrSide(p, f, 0, 184f, 92f, 70f);
-            Txt(p, f, 3, 184f, y, 44f, 0, 200f);
-            Txt(p, f, 4, 184f, y + 44f, 34f, 0, 200f, true);
+            Pair(p, f, 3, 184f, y, 44f, 44f, 34f, 0, 200f);
         });
 
         /// <summary>양쪽 판의 나가는 쪽: 위에 파란 도로 이름, 지명 하나나 둘, 옆에 노선과 화살표(right = 오른쪽으로 나감).</summary>
@@ -739,8 +811,8 @@ namespace RoadManager.Signs
             for (int i = 9; i <= 13; i += 4)
             {
                 if (f[i].Length == 0) continue;
-                Txt(p, f, i, tx, y, 42f, align, 176f);
-                Txt(p, f, i + 1, tx, y + 34f, 30f, align, 176f, true);
+                // 노선 표시가 없는 첫 줄은 끝까지 씀
+                Pair(p, f, i, tx, y, 42f, 34f, 30f, align, Marked(f, 7) || y > 150f ? 176f : 256f, most: 176f);
                 y += 88f;
             }
             Arrow(p, ExitArrow, right ? 226f : 74f, 230f, 62f, right ? 45f : -45f);
@@ -749,26 +821,27 @@ namespace RoadManager.Signs
         /// <summary>422-1C · 2C 직결 분기점 예고: 두 갈래로 갈라지는 길과 양쪽 노선 · 지명, 아래에 거리.</summary>
         public static Plate KrFork(string[] f, string dist) => Board(400f, 220f, KrGreen, 6.1f, 8f, p =>
         {
+            p.Push(0f, dist.Length > 0 ? 0f : 10f);
             for (int i = 0; i <= 5; i += 5)
             {
                 float x = i == 0 ? 66f : 334f;
                 KrRoute(p, f, i + 1, i + 2, x, 82f, KrMark(f, i + 1, 64f));
                 KrSide(p, f, i, x, 82f, 64f);
-                Txt(p, f, i + 3, x, 150f, 38f, 0, 108f);
-                Txt(p, f, i + 4, x, 186f, 30f, 0, 104f, true);
+                Pair(p, f, i + 3, x, Marked(f, i + 1, i) ? 150f : 120f, 38f, 36f, 30f, 0, 108f, most: 104f);
             }
             p.Way("M200 173C199 139 186 124 144 82L138 76", 18f, W);
             p.Way("M200 173C201 139 214 124 256 82L262 76", 18f, W);
             Head(p, 124f, 62f, -45f, 18f, true);
             Head(p, 276f, 62f, 45f, 18f, true);
+            p.Pop();
             p.Text(200f, 206f, 27f, dist, W, 0, 90f, true);
         });
 
         /// <summary>한 줄에 지명과 로마자.</summary>
         static void KrLine(Painter p, string[] f, int i, float x, float y, float size, float max)
         {
-            float w = Math.Min(p.Width(f[i], size), max * 0.56f);
-            Txt(p, f, i, x, y, size, -1, max * 0.56f);
+            float most = f[i + 1].Length > 0 ? max * 0.56f : max, w = Math.Min(p.Width(f[i], size), most);
+            Txt(p, f, i, x, y, size, -1, most);
             Txt(p, f, i + 1, x + w + 8f, y, size * 0.72f, -1, max - w - 8f, true);
         }
 
@@ -914,8 +987,7 @@ namespace RoadManager.Signs
         public static Plate KrToll(string[] f, string dist) => Board(300f, 225f, KrGreen, 3f, 10f, p =>
         {
             float y = dist.Length > 0 ? 0f : 28f;
-            Txt(p, f, 0, 150f, 78f + y, 50f, 0, 256f);
-            Txt(p, f, 1, 150f, 126f + y, 38f, 0, 256f);
+            Pair(p, f, 0, 150f, 78f + y, 50f, 48f, 38f, 0, 256f, false);
             p.Text(150f, 184f, 52f, dist, W, 0, 200f);
         });
 
@@ -952,7 +1024,7 @@ namespace RoadManager.Signs
                     p.Rect(cut, 3f, w - cut - 3f, h - 6f, W);
                     p.Text(cut * 0.5f, h * 0.68f, h * 0.52f, dist, W, 0, cut - 12f);
                     float x = (cut + w - 3f) * 0.5f, max = w - cut - 18f;
-                    Txt(p, f, 0, x, h * 0.54f, h * 0.42f, 0, max, false, JpGreen);
+                    Txt(p, f, 0, x, h * (f[1].Length > 0 ? 0.54f : 0.66f), h * 0.42f, 0, max, false, JpGreen);
                     Txt(p, f, 1, x, h * 0.86f, h * 0.27f, 0, max, false, JpGreen);
                     p.Key = -1;
                 },
@@ -978,8 +1050,9 @@ namespace RoadManager.Signs
             Draw = p =>
             {
                 float a = Math.Min(dist.Length > 0 ? 160f : 264f, p.Width(f[0], 50f)), b = dist.Length > 0 ? Math.Min(100f, p.Width(dist, 44f)) + 6f : 0f, x = 146f - (a + b) * 0.5f;
-                Txt(p, f, 0, x, 62f, 50f, -1, a);
-                p.Text(x + a + 6f, 62f, 44f, dist, W, -1, 100f);
+                float y = f[1].Length > 0 ? 62f : 84f;
+                Txt(p, f, 0, x, y, 50f, -1, a);
+                p.Text(x + a + 6f, y, 44f, dist, W, -1, 100f);
                 Txt(p, f, 1, 146f, 112f, 44f, 0, 250f);
                 p.Key = -1;
             },
@@ -999,7 +1072,7 @@ namespace RoadManager.Signs
             if (line) p.Frame(h * 0.1f, h * 0.17f, bw * 0.9f, h * 0.66f, 1.5f, W, 3f);
             else p.Rect(h * 0.1f, h * 0.17f, bw * 0.9f, h * 0.66f, JpGreen, 3f);
             Txt(p, f, no, h * 0.1f + bw * 0.45f, h * 0.67f, h * 0.48f, 0, bw * 0.76f);
-            Txt(p, f, no + 1, mid, h * 0.55f, h * 0.5f, 0, m, false, ink);
+            Txt(p, f, no + 1, mid, h * (f[no + 2].Length > 0 ? 0.55f : 0.68f), h * 0.5f, 0, m, false, ink);
             Txt(p, f, no + 2, mid, h * 0.9f, h * 0.28f, 0, m, false, ink);
             p.Pop();
         }
@@ -1018,91 +1091,102 @@ namespace RoadManager.Signs
             float cx = right ? 119f : 181f;
             Straight(p, right ? 216f : 84f, 168f, 108f, right ? 30f : -30f);
             JpMark(p, f, 0, cx - 70f, 14f, 140f);
+            p.Push(0f, JpMarked(f, 0) ? 0f : -20f); // 노선 표시가 없으면 지명을 가운데로
             Names(p, f, 3, cx, 208f);
+            p.Pop();
         });
 
         public static Plate JpThrough(string[] f) => Board(250f, 196f, JpGreen, 3.9f, 14f, p =>
         {
             Straight(p, 216f, 178f, 132f, 0f);
             JpMark(p, f, 7, 24f, 14f, 140f);
-            Txt(p, f, 10, 94f, 120f, 31f, 0, 158f);
-            Txt(p, f, 11, 94f, 142f, 18f, 0, 158f);
+            Pair(p, f, 10, 94f, JpMarked(f, 7) ? 120f : 100f, 31f, 22f, 18f, 0, 158f, false);
         });
+
+        static bool JpMarked(string[] f, int no) => f[no].Length + f[no + 1].Length > 0;
 
         static void Names(Painter p, string[] f, int i, float cx, float max)
         {
             if (f[i].Length > 0 && f[i + 2].Length > 0)
             {
-                Txt(p, f, i, cx - 48f, 118f, 28f, 0, 88f);
-                Txt(p, f, i + 1, cx - 48f, 139f, 17f, 0, 90f);
-                Txt(p, f, i + 2, cx + 52f, 118f, 28f, 0, 88f);
-                Txt(p, f, i + 3, cx + 52f, 139f, 17f, 0, 90f);
+                Pair(p, f, i, cx - 48f, 118f, 28f, 21f, 17f, 0, 88f, false, most: 90f);
+                Pair(p, f, i + 2, cx + 52f, 118f, 28f, 21f, 17f, 0, 88f, false, most: 90f);
                 return;
             }
             int k = f[i].Length > 0 ? i : i + 2;
-            Txt(p, f, k, cx, 120f, 31f, 0, max);
-            Txt(p, f, k + 1, cx, 142f, 18f, 0, max);
+            Pair(p, f, k, cx, 120f, 31f, 22f, 18f, 0, max, false);
         }
 
         /// <summary>나들목 · 분기점 이름.</summary>
-        public static Plate JpTag(string[] f, string dist) => Board(dist.Length > 0 ? 330f : 246f, 50f, JpGreen, dist.Length > 0 ? 4.3f : 3.2f, 6f, p =>
+        public static Plate JpTag(string[] f, string dist)
         {
-            p.Rect(3f, 3f, 56f, 44f, W, 5f);
-            Txt(p, f, 12, 31f, 36f, 30f, 0, 46f, false, JpGreen);
-            Txt(p, f, 13, 70f, 27f, 22f, -1, 164f);
-            Txt(p, f, 14, 70f, 42f, 12f, -1, 164f);
-            p.Text(320f, 37f, 30f, dist, W, 1, 84f);
-        });
+            // 번호가 없으면 그만큼 좁은 판
+            float cut = f[12].Length > 0 ? 0f : 56f, w = (dist.Length > 0 ? 330f : 246f) - cut;
+            return Board(w, 50f, JpGreen, dist.Length > 0 ? 4.3f * w / 330f : 3.2f * w / 246f, 6f, p =>
+            {
+                if (cut == 0f) p.Rect(3f, 3f, 56f, 44f, W, 5f);
+                Txt(p, f, 12, 31f, 36f, 30f, 0, 46f, false, JpGreen);
+                Pair(p, f, 13, 70f - cut, 27f, 22f, 15f, 12f, -1, 164f, false);
+                p.Text(w - 10f, 37f, 30f, dist, W, 1, 84f);
+            });
+        }
 
         /// <summary>고속도로 입구: 위 흰 칸에 들어갈 도로, 아래에 입구 번호 · 이름과 들어가는 쪽.</summary>
-        public static Plate JpEnter(string[] f) => new()
+        public static Plate JpEnter(string[] f)
         {
-            W = 230f, H = 234f, Ground = JpGreen, Meters = 2.6f,
-            Draw = p =>
+            // 들어갈 도로를 안 적으면 위 흰 칸을 없앤 낮은 판
+            float top = JpMarked(f, 0) ? 96f : 0f, h = top + 138f;
+            bool road = f[0].Length > 0, no = f[3].Length > 0;
+            return new Plate
             {
-                p.Rect(0f, 0f, 230f, 96f, W);
-                p.Rect(12f, 24f, 56f, 50f, JpGreen, 5f);
-                Txt(p, f, 0, 40f, 62f, 34f, 0, 46f);
-                Txt(p, f, 1, 148f, 50f, 34f, 0, 140f, false, JpGreen);
-                Txt(p, f, 2, 148f, 78f, 20f, 0, 140f, false, JpGreen);
-                p.Rect(20f, 112f, 60f, 42f, W);
-                Txt(p, f, 3, 50f, 145.6f, 33.6f, 0, 50f, false, JpGreen);
-                Txt(p, f, 4, 150f, 144f, 34f, 0, 124f);
-                Txt(p, f, 5, 150f, 168f, 19f, 0, 124f);
-                bool l = f[6] == "l";
-                Straight(p, l ? 140f : 100f, 222f, 60f, l ? -45f : 45f);
-                p.Frame(1.5f, 1.5f, 227f, 231f, 3f, Ink);
-            },
-        };
+                W = 230f, H = h, Ground = JpGreen, Meters = 2.6f,
+                Draw = p =>
+                {
+                    if (top > 0f)
+                    {
+                        p.Rect(0f, 0f, 230f, 96f, W);
+                        if (road) p.Rect(12f, 24f, 56f, 50f, JpGreen, 5f);
+                        Txt(p, f, 0, 40f, 62f, 34f, 0, 46f);
+                        Pair(p, f, 1, road ? 148f : 115f, 50f, 34f, 28f, 20f, 0, road ? 140f : 200f, false, JpGreen);
+                    }
+                    p.Push(0f, top - 96f);
+                    if (no) p.Rect(20f, 112f, 60f, 42f, W);
+                    Txt(p, f, 3, 50f, 145.6f, 33.6f, 0, 50f, false, JpGreen);
+                    Pair(p, f, 4, no ? 150f : 115f, 144f, 34f, 24f, 19f, 0, no ? 124f : 200f, false);
+                    bool l = f[6] == "l";
+                    Straight(p, l ? 140f : 100f, 222f, 60f, l ? -45f : 45f);
+                    p.Pop();
+                    p.Frame(1.5f, 1.5f, 227f, h - 3f, 3f, Ink);
+                },
+            };
+        }
 
         /// <summary>분기점 예고: 갈라지는 길 그림과 분기점까지 거리.</summary>
-        public static Plate JpAhead(string[] f, string dist) => Board(328f, 388f, JpGreen, 3.6f, 14f, p =>
+        public static Plate JpAhead(string[] f, string dist) => Board(328f, f[12].Length + f[13].Length + dist.Length > 0 ? 388f : 342f, JpGreen, 3.6f, 14f, p =>
         {
             bool l = f[8].Length > 0, r = f[10].Length > 0, up = f[2].Length > 0 || f[3].Length > 0;
             float x = up ? 120f : 164f;
-            Txt(p, f, 0, x, 46f, 30f, 0, up ? 110f : 290f);
-            Txt(p, f, 1, x, 67f, 17f, 0, up ? 110f : 290f);
+            float y = JpMarked(f, 5) ? 158f : 144f;
+            Pair(p, f, 0, x, 46f, 30f, 21f, 17f, 0, up ? 110f : 290f, false);
             JpMark(p, f, 2, 186f, 24f, 118f, true);
             p.Way("M164 318V108", 12f, W);
             p.Path("M164 82L184 114H144Z", W);
             if (l)
             {
                 JpMark(p, f, 5, 16f, 92f, 112f);
-                Txt(p, f, 8, 72f, 158f, 30f, 0, 104f);
-                Txt(p, f, 9, 72f, 180f, 16f, 0, 104f);
+                Pair(p, f, 8, 72f, y, 30f, 22f, 16f, 0, 104f, false);
                 p.Way("M164 262C140 250 150 212 110 212H54", 10f, W);
                 p.Path("M22 212L56 194V230Z", W);
             }
             if (r)
             {
                 JpMark(p, f, 5, 200f, 92f, 112f);
-                Txt(p, f, 10, 256f, 158f, 30f, 0, 104f);
-                Txt(p, f, 11, 256f, 180f, 16f, 0, 104f);
+                Pair(p, f, 10, 256f, y, 30f, 22f, 16f, 0, 104f, false);
                 p.Way("M164 292C196 290 214 268 196 250C182 236 196 212 226 212H270", 10f, W);
                 p.Path("M304 212L270 194V230Z", W);
             }
-            p.Key = 12;
-            p.Text(164f, 352f, 24f, (f[12] + "  " + dist).Trim(), W, 0, 280f);
+            p.Key = f[12].Length > 0 ? 12 : -1;
+            p.Text(164f, f[13].Length > 0 ? 352f : 360f, 24f, (f[12] + "  " + dist).Trim(), W, 0, 280f);
             p.Key = -1;
             Txt(p, f, 13, 164f, 372f, 14f, 0, 220f);
         });
@@ -1122,8 +1206,7 @@ namespace RoadManager.Signs
                 p.Rect(12f, 13f, 60f, 38f, W, 3f);
                 Txt(p, f, i, 42f, 43f, 31f, 0, 50f, false, JpGreen);
             }
-            Txt(p, f, i + 3, x, 36f, 29f, -1, w - 122f - x);
-            Txt(p, f, i + 4, x, 55f, 15f, -1, w - 122f - x);
+            Pair(p, f, i + 3, x, 36f, 29f, 19f, 15f, -1, w - 122f - x, false);
             p.Text(w - 16f, 42f, 30f, Sign.Far(distance), W, 1, 98f);
             });
         }

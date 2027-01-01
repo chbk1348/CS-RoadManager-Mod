@@ -338,10 +338,15 @@ namespace RoadManager.Signs
             var defs = Faces.Defs(s.Kind);
             var from = Faces.Defs(form.Kind);
             s.Place = Places.Has(s.Kind) ? form.Place : 0;
+            // 끈 것도 그대로. 같은 글이 이 판에서는 다른 스위치에 딸렸으면(번호 ↔ 노선 표시) 보일 글을 가리지 않게 풀고, 숨길 글은 비움
+            s.Off = form.Off & Faces.Parts(s.Kind);
+            for (int i = 0; i < defs.Length; i++)
+                if (site.Map[i] >= 0 && !form.Hides(site.Map[i])) s.Off &= ~Faces.Owns(s.Kind)[i];
             s.Auto = 0; // 비운 칸도 이 틀에서 정한 것
             for (int i = 0; i < defs.Length; i++)
             {
                 int k = site.Map[i];
+                if (k >= 0 && form.Hides(k) && !s.Hides(i)) k = -1;
                 s.Text[i] = k < 0 ? "" : form.Text[k];
                 // 노선 연결도 그대로: 묶음의 첫 칸끼리
                 s.Link[i] = k >= 0 && Links.Slot(defs, i) > 0 && Links.Slot(from, k) == Links.Slot(defs, i) ? form.Link[k] : 0;
@@ -379,9 +384,9 @@ namespace RoadManager.Signs
                 case Kind.KrExitPole: return krFork;
                 case Kind.JpEnter: return jpEnter;
                 // 분기점이면 번호 자리에 갈아탈 고속도로를
-                case Kind.JpMiles: return form.Text[4].Length > 0 && (form.Text[1].EndsWith("JCT.") || form.Text[1].EndsWith("JCT") || form.Text[1].EndsWith("분기점")) ? jpMilesRoad : jpMiles;
+                case Kind.JpMiles: return form.Text[4].Length > 0 && !form.Hides(4) && (form.Text[1].EndsWith("JCT.") || form.Text[1].EndsWith("JCT") || form.Text[1].EndsWith("분기점")) ? jpMilesRoad : jpMiles;
                 // 오른쪽으로만 갈라지면 하나뿐인 지명을 오른쪽에
-                case Kind.JpAhead: return site.Right && form.Text[8].Length == 0 ? jpAheadRight : jpAhead;
+                case Kind.JpAhead: return site.Right && (form.Text[8].Length == 0 || form.Hides(8)) ? jpAheadRight : jpAhead;
                 case Kind.JpGantry:
                 case Kind.JpExitPole: return gate ? jpFork : jpGore;
             }

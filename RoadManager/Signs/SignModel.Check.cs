@@ -65,6 +65,8 @@ namespace RoadManager.Signs
             taken = blank.Copy();
             taken.Text[0] = "손으로";
             if (taken.Unfill(blank, filled) || taken.Text[0] != "손으로") return "고친 글을 되돌림";
+            string cut = CheckOff();
+            if (cut != null) return "켜고 끄기: " + cut;
             // 문형에서 길게 적은 일본 전광판 문구를 기둥으로 옮겨도 글 칸이 자르지 않음
             var led = Sign.New(Kind.JpLedGantry);
             led.Text[0] = "この先工事中速度落とせ注意";
@@ -108,6 +110,82 @@ namespace RoadManager.Signs
             Color32 half = Seen(0x808080, 0xFFFFFF), full = Seen(0x0A47A3, 0x0A47A3);
             if (half.a != 128 || half.r != 255 || full.a != 255 || full.b != 0xA3 || Seen(0, 0xFFFFFF).a != 0) return "비치는 그림";
             return SignTool.Round(44f) == 40 && SignTool.Round(310f) == 300 && SignTool.Round(1240f) == 1200 && SignTool.Round(2f) == 10 ? null : "거리 어림";
+        }
+
+        /// <summary>끈 것만 판에서 빠지고 글은 남음 · 저장하고 읽어도 그대로 · 예전 저장은 모두 켬 · 모두 꺼도 판이 있음.</summary>
+        static string CheckOff()
+        {
+            for (var k = Kind.KrGuide; k <= Faces.Last; k++)
+            {
+                if (!Faces.Placed(k)) continue;
+                var s = Sign.New(k, true);
+                s.Lanes = 2;
+                s.LaneL = -3.6f;
+                s.LaneR = 3.6f;
+                s.PostL = -5f;
+                s.PostR = 5f;
+                s.Room = 6f;
+                s.Distance = 300;
+                string was = string.Join("|", s.Text);
+                var parts = Faces.Parts(k);
+                for (int i = 0; i <= 8; i++)
+                {
+                    s.Off = i == 8 ? parts : (Piece)(1 << i) & parts;
+                    if (i < 8 && s.Off == 0) continue;
+                    var t = Reading.Shown(s);
+                    for (int n = 0; n < t.Length; n++)
+                        if (s.Hides(n) ? t[n].Length > 0 : s.Text[n].Length > 0 && t[n].Length == 0) return k + " " + s.Off + " 칸 " + n;
+                    if (string.Join("|", s.Text) != was) return k + " 글이 바뀜";
+                    if ((s.Off & Piece.Far) != 0 != (s.Shown.Length == 0)) return k + " 거리";
+                    foreach (var p in Arrange(s))
+                    {
+                        if (!(p.Width >= 0.5f && p.Plate.Tall(p.Width) > 0.2f)) return k + " 판 크기";
+                        // 실제로 그린 판에도 끈 칸이 없음
+                        var a = Paint(p.Plate, Faces.Korean(k), 64);
+                        foreach (int n in a.Spots.Keys)
+                            if (s.Hides(n)) return k + " " + s.Off + " 끈 칸을 그림 " + n;
+                        a.Done();
+                    }
+                    using var ms = new MemoryStream();
+                    s.Write(new BinaryWriter(ms));
+                    var data = ms.ToArray();
+                    if (Sign.Read(new BinaryReader(new MemoryStream(data))).Off != s.Off) return k + " 저장";
+                    System.Array.Resize(ref data, data.Length - 1);
+                    if (Sign.Read(new BinaryReader(new MemoryStream(data))).Off != 0) return k + " 예전 저장";
+                }
+            }
+            // 노선 표시를 끄면 그 위의 방위도 빠지고, 로마자를 끄면 노선 이름의 로마자도 빠짐
+            var gate = Sign.New(Kind.KrGantry, true);
+            gate.Off = Piece.Route;
+            if (!gate.Hides(0) || !gate.Hides(8) || !gate.Hides(11) || gate.Hides(3)) return "한국 노선 표시";
+            var gore = Sign.New(Kind.JpGantry, true);
+            gore.Off = Piece.Roman;
+            if (gore.Hides(0) || gore.Hides(1) || !gore.Hides(2) || !gore.Hides(14)) return "일본 로마자";
+            // 세트에서 끈 것은 판마다 그 판에 있는 것만 받음
+            var sets = new[] { Kind.JpExitSet, Kind.KrExitSet, Kind.JpGateSet, Kind.KrGateSet };
+            var stands = new[]
+            {
+                new[] { Kind.JpGantry, Kind.JpAhead, Kind.JpMiles, Kind.JpExitPole }, new[] { Kind.KrOut, Kind.KrAhead },
+                new[] { Kind.JpGuide, Kind.JpEnter, Kind.JpGantry }, new[] { Kind.KrGuide, Kind.KrEntry, Kind.KrGantry },
+            };
+            for (int n = 0; n < sets.Length; n++)
+                for (int off = 0; off < 256; off++)
+                {
+                    var form = Sign.New(sets[n], true);
+                    form.Off = (Piece)off & Faces.Parts(sets[n]);
+                    if ((int)form.Off != off) continue;
+                    foreach (var kind in stands[n])
+                        for (int arm = -1; arm <= 1; arm++)
+                            foreach (bool right in new[] { false, true })
+                            {
+                                var site = new Site { Sign = Sign.New(kind), Right = right, Arm = arm };
+                                Bundle.Write(site, form);
+                                var t = Reading.Shown(site.Sign);
+                                for (int i = 0; i < t.Length; i++)
+                                    if (site.Map[i] >= 0 && form.Text[site.Map[i]].Length > 0 && form.Hides(site.Map[i]) != (t[i].Length == 0)) return $"세트 {sets[n]} {form.Off} → {kind} 칸 {i}";
+                            }
+                }
+            return null;
         }
 
         /// <summary>1 → 2 → 3 → 4 는 일방통행(100m 씩), 4 → 1 은 돌아오는 긴 길(500m), 2 ↔ 5 는 왕복(50m). 목적지는 3 → 4 의 가운데.</summary>

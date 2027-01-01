@@ -296,7 +296,7 @@ namespace RoadManager.Signs
         /// <summary>이름을 고쳤을 때의 로마자: 비었거나 저절로 채운 그대로면 새 이름을 따르고, 손으로 적은 것은 둠.</summary>
         internal static string Follow(string was, string now, string roman, bool korean) => now == was || roman.Length > 0 && roman != Roman(was, korean) ? roman : Roman(now, korean);
 
-        /// <summary>판에 그릴 글들: 일본형의 한글 이름은 일본어로, 로마자 칸의 한글은 로마자로. 적은 글은 바꾸지 않음.</summary>
+        /// <summary>판에 그릴 글들: 일본형의 한글 이름은 일본어로, 로마자 칸의 한글은 로마자로, 꺼 둔 칸은 비움(판마다 빈 칸의 자리를 메움). 적은 글은 바꾸지 않음.</summary>
         internal static string[] Shown(Sign s)
         {
             bool kor = Faces.Korean(s.Kind);
@@ -304,6 +304,12 @@ namespace RoadManager.Signs
             var all = s.Text;
             for (int i = 0; i < d.Length; i++)
             {
+                if (s.Hides(i) && s.Text[i].Length > 0)
+                {
+                    if (all == s.Text) all = (string[])all.Clone();
+                    all[i] = "";
+                    continue;
+                }
                 if (i == s.Raw || !Korean(s.Text[i]) || (kor || d[i].Type != Field.Text) && d[i].Type != Field.Roman) continue;
                 if (all == s.Text) all = (string[])all.Clone();
                 all[i] = d[i].Type == Field.Text ? Japanese(all[i]) : Roman(all[i], kor);
