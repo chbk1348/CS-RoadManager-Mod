@@ -37,7 +37,7 @@ namespace RoadManager.Signs
     /// </summary>
     internal static class Faces
     {
-        const uint W = Painter.White, KrGreen = 0x00784B, KrBlue = 0x0A45CF, JpGreen = 0x00793F, JpBlue = 0x0A47A3, Ink = 0x111315;
+        const uint W = Painter.White, KrGreen = 0x00784B, KrBlue = 0x0A45CF, JpGreen = 0x00793F, JpMapGreen = 0x569438, JpBlue = 0x0A47A3, Ink = 0x111315;
 
         static FieldDef T(string g, string n, string v) => new(g, n, Field.Text, v);
         static FieldDef R(string g, string v) => new(g, "로마자", Field.Roman, v);
@@ -335,12 +335,35 @@ namespace RoadManager.Signs
             },
         };
 
+        /// <summary>네 모서리를 c 만큼 45도 모따기한 사각형 경로.</summary>
+        static string Chamfer(float x, float y, float w, float h, float c)
+        {
+            string s(float v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            return $"M{s(x + c)} {s(y)}H{s(x + w - c)}L{s(x + w)} {s(y + c)}V{s(y + h - c)}L{s(x + w - c)} {s(y + h)}H{s(x + c)}L{s(x)} {s(y + h - c)}V{s(y + c)}Z";
+        }
+
         /// <summary>지도 · 목록 · 미리보기에 보일 노선 표시(바탕은 비침). 작게 보이므로 이름 없이 번호만. 번호가 없거나 도안이 없는 것(한국 지방도)은 null.</summary>
         public static Plate Badge(Roads.Line l)
         {
-            if (l.No.Trim().Length == 0 || !l.Japan && l.Kind == Roads.LineKind.Local) return null;
+            string no = l.No.Trim();
+            if (no.Length == 0 || !l.Japan && l.Kind == Roads.LineKind.Local) return null;
             string key = l.Kind == Roads.LineKind.Highway ? "e" : l.Kind == Roads.LineKind.National ? "n" : "p";
-            if (l.Japan && key == "e") return new Plate { W = 58f, H = 42f, Draw = p => { p.Rect(0f, 0f, 58f, 42f, W, 6f); p.Rect(2f, 2f, 54f, 38f, JpGreen, 4.5f); p.Text(29f, 31f, 28f, l.No, W, 0, 48f); } };
+            if (l.Japan && key == "e")
+            {
+                float w = no.Length <= 2 ? 52f : no.Length == 3 ? 60f : 68f, h = 52f;
+                return new Plate
+                {
+                    W = w, H = h,
+                    Draw = p =>
+                    {
+                        // 바깥 녹색 외곽선 → 굵은 흰 테두리 → 안쪽 녹색 면 → 정중앙 흰 굵은 번호
+                        p.Path(Chamfer(0f, 0f, w, h, 8f), JpMapGreen);
+                        p.Path(Chamfer(2.5f, 2.5f, w - 5f, h - 5f, 6.5f), W);
+                        p.Path(Chamfer(7.5f, 7.5f, w - 15f, h - 15f, 4f), JpMapGreen);
+                        p.Text(w * 0.5f, 36.5f, 28f, no, W, 0, w - 19f);
+                    },
+                };
+            }
             return new Plate
             {
                 W = 64f, H = l.Japan ? 50f : key == "e" ? 64f : 43f,

@@ -17,13 +17,37 @@ namespace RoadManager.Signs
         static Place place;
         static bool adding, placeAimed;
         static Vector3 placeAt;
+        static readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<Rect, Place>> placeHits = new();
 
         internal static bool OnPlaces => Open && pane == Pane.Places;
+        internal static bool AddingPlace => adding;
+
+        /// <summary>지도 위 분기점 · 나들목 · 휴게소 오버레이를 직접 클릭해 선택(숨김 · 상/하행 별도 라벨 · 레이캐스트 빗나감 포함).</summary>
+        internal static bool ClickPlaceOverlay()
+        {
+            var p = Input.mousePosition;
+            var m = new Vector2(p.x, Screen.height - p.y) / Draw.S;
+            for (int i = placeHits.Count - 1; i >= 0; i--)
+            {
+                if (!placeHits[i].Key.Contains(m)) continue;
+                place = placeHits[i].Value;
+                GUIUtility.keyboardControl = 0;
+                return true;
+            }
+            return false;
+        }
+
+        static void ShiftPlaceMark(int delta)
+        {
+            Setting.Current.PlaceMarkSize = Mathf.Clamp(Setting.Current.PlaceMarkSize + delta, 70, 140);
+            Setting.Save();
+        }
 
         static void LeavePlaces()
         {
             place = null;
             adding = false;
+            placeHits.Clear();
         }
 
         static bool PlaceBack()
@@ -82,6 +106,7 @@ namespace RoadManager.Signs
         {
             var cam = Camera.main;
             if (!Draw.Repaint || cam == null) return;
+            placeHits.Clear();
             foreach (var p in Places.All)
             {
                 if (p.Kind == PlaceKind.Not && p != place) continue;
@@ -91,7 +116,9 @@ namespace RoadManager.Signs
                     var s = cam.WorldToScreenPoint(at);
                     if (s.z <= 0f) continue;
                     var t = p.Label(Setting.Current.Korean, way);
-                    PaintPlace(PlaceRect(s, t), t, p.Kind == PlaceKind.Not, p == place);
+                    var r = PlaceRect(s, t);
+                    if (OnPlaces && !adding) placeHits.Add(new System.Collections.Generic.KeyValuePair<Rect, Place>(r, p));
+                    PaintPlace(r, t, p.Kind == PlaceKind.Not, p == place || (OnPlaces && !adding && Draw.Hover(r)));
                 }
             }
         }
@@ -99,12 +126,18 @@ namespace RoadManager.Signs
         /// <summary>지도 앱의 고속도로 표지처럼: 작은 녹색 네모에 흰 굵은 글 두 줄, 자리 한가운데에.</summary>
         static readonly Color PlaceGreen = Color.Lerp(Pal.Grass, Pal.RoadSignGreen, 0.25f);
 
+        static float PlaceScale => Mathf.Clamp(Setting.Current.PlaceMarkSize, 70, 140) / 100f;
+        static int PlaceFont => Mathf.Max(8, Mathf.RoundToInt(Ux.FontCaption * PlaceScale));
+        static float PlaceLineH => Mathf.Round(PlaceLine * PlaceScale);
+
         static Rect PlaceRect(Vector3 screen, string[] text)
         {
+            int font = PlaceFont;
+            float lineH = PlaceLineH, padX = Gap * 1.5f * PlaceScale, padY = Gap * 0.5f * PlaceScale;
             float w = 0f;
-            foreach (string t in text) w = Mathf.Max(w, Draw.TextWidth(t, Ux.FontCaption, true));
-            w = Mathf.Ceil(w) + Gap * 1.5f;
-            float h = text.Length * PlaceLine + Gap * 0.5f;
+            foreach (string t in text) w = Mathf.Max(w, Draw.TextWidth(t, font, true));
+            w = Mathf.Ceil(w) + padX;
+            float h = text.Length * lineH + padY;
             return new Rect(Mathf.Round(screen.x / Draw.S - w * 0.5f), Mathf.Round((Screen.height - screen.y) / Draw.S - h * 0.5f), w, h);
         }
 
@@ -112,9 +145,11 @@ namespace RoadManager.Signs
 
         static void PaintPlace(Rect r, string[] text, bool hidden, bool hot)
         {
+            int font = PlaceFont;
+            float lineH = PlaceLineH, top = Gap * 0.25f * PlaceScale;
             if (hot) Draw.Round(new Rect(r.x - 2f, r.y - 2f, r.width + 4f, r.height + 4f), Pal.RoadSignInk, Ux.RadiusTag);
             Draw.Fill(r, hidden ? Pal.TagIntercity : PlaceGreen);
-            for (int i = 0; i < text.Length; i++) Draw.Text(new Rect(r.x, r.y + Gap * 0.25f + PlaceLine * i, r.width, PlaceLine), text[i], Ux.FontCaption, Pal.RoadSignInk, true, TextAnchor.MiddleCenter);
+            for (int i = 0; i < text.Length; i++) Draw.Text(new Rect(r.x, r.y + top + lineH * i, r.width, lineH), text[i], font, Pal.RoadSignInk, true, TextAnchor.MiddleCenter);
         }
 
         /// <summary>평소 지도의 분기점 · 나들목 · 휴게소 이름표. 가까운 것이 겹치면 그 차례로 먼저.</summary>
@@ -178,6 +213,8 @@ namespace RoadManager.Signs
                 Setting.Current.PlaceMarks = !Setting.Current.PlaceMarks;
                 Setting.Save();
             }
+            int placeSize = Mathf.Clamp(Setting.Current.PlaceMarkSize, 70, 140);
+            Stepper.In(Labelled("표지 크기", w), placeSize + "%", () => ShiftPlaceMark(-10), () => ShiftPlaceMark(10), "작게", "크게", canMinus: placeSize > 70, canPlus: placeSize < 140);
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), adding ? "찍기 그만두기" : "직접 찍기", Tone.Neutral, default, default)) adding = !adding;
             fy += Ux.BtnH;
         }

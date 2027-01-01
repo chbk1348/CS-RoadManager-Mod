@@ -57,6 +57,28 @@ namespace RoadManager.Roads
 
         public Vector3 Pos(ushort node) => nodes[node].m_position;
 
+        // 분기나 합류에서는 다른 노선으로 넘어가지 않도록 멈춘다.
+        internal Vector3 HighwayEnd(ushort seed, bool forward)
+        {
+            ushort seg = seed, node = Head(seed, ((ways(seed) & 1) != 0) == forward);
+            while (true)
+            {
+                ushort next = 0;
+                for (int i = 0; i < 8; i++)
+                {
+                    ushort s = At(node, i);
+                    if (s == 0 || s == seg || ways(s) == 0) continue;
+                    if (next != 0) { next = 0; break; }
+                    next = s;
+                }
+                if (next == 0 || next == seed || !Fast(next) ||
+                    !(forward ? Leaves(next, node) : Enters(next, node)))
+                    return Pos(node) + Out(seg, node) * Mathf.Min(4f, Length(seg) * 0.2f);
+                seg = next;
+                node = Other(seg, node);
+            }
+        }
+
         public float Length(ushort seg) => segs[seg].m_averageLength;
 
         /// <summary>차가 가는 쪽으로 두 끝(왕복이면 시작 → 끝).</summary>

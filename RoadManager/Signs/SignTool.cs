@@ -71,7 +71,7 @@ namespace RoadManager.Signs
                 return;
             }
             var ray = cam.ScreenPointToRay(Input.mousePosition);
-            Hover = Row < 0 && Editor.Moving == null && !Editor.OnLines && !Editor.OnFixture && !Editor.OnPlaces ? Under(ray) : null;
+            Hover = Row < 0 && Editor.Moving == null && !Editor.OnLines && !Editor.OnFixture && !Editor.OnPlaces && !Editor.OnMarking && !Editor.OnFlow ? Under(cam, ray, Draft == null) : null;
             if (Hover != null)
             {
                 // 놓은 판 위에서는 대어 보던 것을 숨기고, 누르면 그 판을 고침(누른 채 끌면 옮김)
@@ -80,15 +80,25 @@ namespace RoadManager.Signs
                 else if (Input.GetMouseButtonDown(1)) Editor.Back();
                 return;
             }
+            if (Input.GetMouseButtonDown(0))
+            {
+                if (Editor.OnPlaces && !Editor.AddingPlace && Editor.ClickPlaceOverlay()) return;
+                if (Editor.OnLines && Editor.Drawing == null && Editor.ClickRouteOverlay()) return;
+            }
             var input = new RaycastInput(ray, cam.farClipPlane)
             {
                 m_netService = new RaycastService(ItemClass.Service.Road, ItemClass.SubService.None, ItemClass.Layer.Default),
                 m_ignoreSegmentFlags = NetSegment.Flags.None,
             };
-            if (!RayCast(input, out var hit)) return;
+            if (!RayCast(input, out var hit))
+            {
+                if (Input.GetMouseButtonDown(1)) Editor.Back();
+                return;
+            }
             // 차로 없는 도로로 만든 울타리 에셋을 맞히면 그 옆의 길을 봄
             ushort on = hit.m_netSegment != 0 && Route.Ways(hit.m_netSegment) != 0 ? hit.m_netSegment : Nearest(hit.m_hitPos);
             if (Editor.OnFixture) Editor.AimFixture(on, hit.m_hitPos, ray, Input.GetMouseButtonDown(0));
+            else if (Editor.OnMarking) Editor.AimMarking(hit.m_hitPos, Input.GetMouseButtonDown(0));
             else if (Editor.OnSet) Editor.AimSet(on, hit.m_hitPos, Input.GetMouseButtonDown(0));
             else if (Editor.OnPlaces) Editor.AimPlace(on, hit.m_hitPos, Input.GetMouseButtonDown(0));
             else if (Editor.OnLines) Editor.AimLine(on, hit.m_hitPos, Input.GetMouseButtonDown(0));
@@ -108,7 +118,7 @@ namespace RoadManager.Signs
                 foreach (var s in SignSave.All)
                 {
                     float d = Flat(s.Spot, hit.m_hitPos);
-                    if (Faces.Gantry(s.Kind)) d = Mathf.Min(Flat(Post(s, false), hit.m_hitPos), Flat(Post(s, true), hit.m_hitPos));
+                    if (Faces.Gantry(s.Kind)) d = Mathf.Min(d, Mathf.Min(Flat(Post(s, false), hit.m_hitPos), Flat(Post(s, true), hit.m_hitPos)));
                     if (d < best) { best = d; Hover = s; }
                 }
                 if (Hover != null && Input.GetMouseButtonDown(0)) Editor.Press(cam, Hover);
@@ -136,8 +146,8 @@ namespace RoadManager.Signs
             if (Input.GetMouseButtonDown(1)) Editor.Back();
         }
 
-        /// <summary>마우스 밑의 놓은 안내판(가장 가까운 것, 없으면 null).</summary>
-        static Sign Under(Ray ray)
+        /// <summary>마우스 밑의 놓은 안내판(3D 시선 우선, 멀리서 보거나 위에서 내려다볼 때는 화면 거리로 보완).</summary>
+        static Sign Under(Camera cam, Ray ray, bool wide)
         {
             Sign best = null;
             float min = float.MaxValue;
@@ -148,34 +158,93 @@ namespace RoadManager.Signs
                 min = t;
                 best = s;
             }
+            if (best != null) return best;
+            // 멀리서 보거나 위에서 내려다볼 때: 판 · 기둥의 화면 자리가 커서 가까이면 선택
+            var mp = Input.mousePosition;
+            var mouse = new Vector2(mp.x, Screen.height - mp.y) / CSModernUX.Draw.S;
+            float near = wide ? 22f : 12f;
+            foreach (var s in SignSave.All)
+            {
+                if (Vector3.Distance(cam.transform.position, s.Spot) > 1600f) continue;
+                float d = ScreenDist(cam, s, mouse);
+                if (d >= near) continue;
+                near = d;
+                best = s;
+            }
+            return best;
+        }
+
+        static float ScreenDist(Camera cam, Sign s, Vector2 mouse)
+        {
+            float best = float.MaxValue;
+            void Check(Vector3 w)
+            {
+                var p = cam.WorldToScreenPoint(w);
+                if (p.z <= 0f) return;
+                float d = (new Vector2(p.x, Screen.height - p.y) / CSModernUX.Draw.S - mouse).magnitude;
+                if (d < best) best = d;
+            }
+            var spot = s.Spot;
+            Check(spot);
+            var turn = Quaternion.Euler(0f, s.Face, 0f);
+            if (s.Model?.Panels != null && s.Model.Panels.Length > 0)
+            {
+                foreach (var p in s.Model.Panels)
+                    Check(spot + turn * new Vector3(p.X, p.Y + p.Plate.Tall(p.Width) * 0.5f, p.Z));
+            }
+            else Check(spot + new Vector3(0f, Mathf.Max(5f, s.FootL + 4f), 0f));
+            if (Faces.Gantry(s.Kind))
+            {
+                Check(Post(s, false));
+                Check(Post(s, true));
+            }
             return best;
         }
 
         /// <summary>시선이 안내판의 판 · 기둥 · 문형 보에 닿는 거리. 안 닿으면 아주 큰 값.</summary>
         internal static float Hit(Sign s, Vector3 from, Vector3 look)
         {
-            const float Thick = 0.8f, Foot = 1.1f, Tall = 7f, BeamLow = 5.2f, BeamHigh = 7.6f, Face = -0.3f;
+            const float Thick = 0.9f, Foot = 1.3f, Tall = 7.5f, BeamLow = 4.8f, BeamHigh = 8.4f, Face = -0.3f, Pad = 0.35f;
             float co = Mathf.Cos(s.Face * Mathf.Deg2Rad), si = Mathf.Sin(s.Face * Mathf.Deg2Rad), min = float.MaxValue;
             Vector3 o = from - s.Spot, d = new Vector3(look.x * co - look.z * si, look.y, look.x * si + look.z * co);
             o = new Vector3(o.x * co - o.z * si, o.y, o.x * si + o.z * co);
             bool gantry = Faces.Gantry(s.Kind);
-            float t = Mathf.Abs(d.z) > 1e-4f ? (Face - o.z) / d.z : 0f;
-            if (t > 0f)
+            float postMin = Mathf.Min(s.PostL, s.PostR), postMax = Mathf.Max(s.PostL, s.PostR);
+            if (gantry)
             {
-                float x = o.x + d.x * t, y = o.y + d.y * t;
-                if (gantry && x > s.PostL && x < s.PostR && y > BeamLow && y < BeamHigh) min = t;
-                if (s.Model != null)
-                    foreach (var p in s.Model.Panels)
-                        if (Mathf.Abs(x - p.X) < p.Width * 0.5f && y > p.Y && y < p.Y + p.Plate.Tall(p.Width)) min = t;
+                float t = Mathf.Abs(d.z) > 1e-4f ? (Face - o.z) / d.z : 0f;
+                if (t > 0f && t < min)
+                {
+                    float x = o.x + d.x * t, y = o.y + d.y * t;
+                    if (x > postMin - Pad && x < postMax + Pad && y > BeamLow && y < BeamHigh) min = t;
+                }
+                // 위에서 수직에 가깝게 내려다볼 때 문형 보 상단 히트
+                float bt = Mathf.Abs(d.y) > 0.1f ? (6.2f - o.y) / d.y : 0f;
+                if (bt > 0f && bt < min)
+                {
+                    float x = o.x + d.x * bt, z = o.z + d.z * bt;
+                    if (x > postMin - Pad && x < postMax + Pad && Mathf.Abs(z) < 1.2f) min = bt;
+                }
             }
+            if (s.Model?.Panels != null)
+            {
+                foreach (var p in s.Model.Panels)
+                {
+                    float pt = Mathf.Abs(d.z) > 1e-4f ? (p.Z - o.z) / d.z : 0f;
+                    if (pt <= 0f || pt >= min) continue;
+                    float x = o.x + d.x * pt, y = o.y + d.y * pt;
+                    if (Mathf.Abs(x - p.X) < p.Width * 0.5f + Pad && y > p.Y - Pad && y < p.Y + p.Plate.Tall(p.Width) + Pad) min = pt;
+                }
+            }
+            float top = gantry ? BeamHigh : Mathf.Max(Tall, s.FootL + Tall);
             for (int i = 0; i < (gantry ? 2 : 1); i++)
             {
                 float px = !gantry ? 0f : i == 0 ? s.PostL : s.PostR, foot = !gantry ? 0f : i == 0 ? s.FootL : s.FootR, flat = d.x * d.x + d.z * d.z;
                 // 기둥에 가장 가까이 지나는 점, 그리고 발치(내려다볼 때)
                 float near = flat > 1e-6f ? ((px - o.x) * d.x - o.z * d.z) / flat : 0f, down = d.y < -1e-4f ? (foot - o.y) / d.y : 0f;
-                float High(float at) => o.y + d.y * at - foot;
+                float yNear = o.y + d.y * near;
                 float Off(float at) => new Vector2(o.x + d.x * at - px, o.z + d.z * at).magnitude;
-                if (near > 0f && near < min && Off(near) < Thick && High(near) > 0f && High(near) < Tall) min = near;
+                if (near > 0f && near < min && Off(near) < Thick && yNear >= Mathf.Min(foot, 0f) - 0.5f && yNear <= top) min = near;
                 if (down > 0f && down < min && Off(down) < Foot) min = down;
             }
             return min;
@@ -613,6 +682,11 @@ namespace RoadManager.Signs
             if (Editor.OnFixture)
             {
                 Editor.FixtureOverlay(cam);
+                return;
+            }
+            if (Editor.OnMarking)
+            {
+                Editor.MarkingOverlay(cam);
                 return;
             }
             if (Editor.OnSet) Editor.SetOverlay(cam);

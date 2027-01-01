@@ -23,7 +23,7 @@ namespace RoadManager.Signs
         /// <summary>긋거나 고치는 중인 것(사본) · 고치기 전의 것(새로 긋는 중이면 null) · 목록에서 고른 것.</summary>
         static Line line, editing, chosen;
         static readonly List<Vector3[]> undo = new();
-        static bool aimed;
+        static bool aimed, namingHighway;
         static Vector3 aim;
 
         internal static bool OnLines => Open && pane == Pane.Lines;
@@ -34,6 +34,7 @@ namespace RoadManager.Signs
         {
             line = editing = chosen = null;
             undo.Clear();
+            routeHits.Clear();
             aimed = false;
             counted = null;
         }
@@ -73,6 +74,7 @@ namespace RoadManager.Signs
 
         static void Begin(Line from)
         {
+            namingHighway = false;
             editing = from;
             line = from != null ? from.Copy() : new Line { Japan = japan };
             undo.Clear();
@@ -102,6 +104,25 @@ namespace RoadManager.Signs
             if (!aimed)
             {
                 Toast.Show(seg == 0 ? "길에서 멀어요" : "차가 다니지 않는 길이에요", ToastKind.Info);
+                return;
+            }
+            if (namingHighway && line.Points.Length == 0)
+            {
+                var walk = Bundle.Roads();
+                if (!walk.Fast(seg))
+                {
+                    Toast.Show("고속도로를 선택하세요.", ToastKind.Info);
+                    return;
+                }
+                foreach (var existing in Lines.All)
+                    if (existing.Kind == LineKind.Highway && (On(existing.There, seg) || On(existing.Back, seg)))
+                    {
+                        Begin(existing);
+                        return;
+                    }
+                undo.Add(line.Points);
+                line.Points = new[] { walk.HighwayEnd(seg, false), walk.HighwayEnd(seg, true) };
+                Solve();
                 return;
             }
             foreach (var p in line.Points)
@@ -190,6 +211,32 @@ namespace RoadManager.Signs
 
         static readonly Dictionary<string, Texture2D> badges = new();
         static readonly List<Rect> placed = new();
+        static readonly List<KeyValuePair<Rect, Line>> routeHits = new();
+
+        static float RouteMarkPx => Mathf.Clamp(Setting.Current.RouteMarkSize, 20, 56);
+
+        static void ShiftRouteMark(int delta)
+        {
+            Setting.Current.RouteMarkSize = Mathf.Clamp(Setting.Current.RouteMarkSize + delta, 20, 56);
+            Setting.Save();
+            DropBadges();
+            foreach (var l in Lines.All) l.Badge = null;
+        }
+
+        /// <summary>노선 화면에서 지도 위 노선 마크를 직접 클릭해 선택(분리된 고속도로 가운데 마크 · 비스듬한 각도 포함).</summary>
+        internal static bool ClickRouteOverlay()
+        {
+            var p = Input.mousePosition;
+            var m = new Vector2(p.x, Screen.height - p.y) / Draw.S;
+            for (int i = routeHits.Count - 1; i >= 0; i--)
+            {
+                if (!routeHits[i].Key.Contains(m)) continue;
+                chosen = routeHits[i].Value;
+                GUIUtility.keyboardControl = 0;
+                return true;
+            }
+            return false;
+        }
 
         /// <summary>w × h 칸에 꼭 맞는 노선 표시 그림(도안이 없으면 null). 줄이거나 늘려 그리면 번호가 뭉개지므로 화면의 점 수 그대로 만듦.</summary>
         static Texture2D Badge(Line l, float w, float h)
@@ -211,12 +258,14 @@ namespace RoadManager.Signs
         {
             var cam = Camera.main;
             if (!Draw.Repaint || cam == null) return;
-            const float Size = 40f;
+            routeHits.Clear();
+            float size = RouteMarkPx, stamp = Draw.S * 1000f + size;
             var eye = cam.transform.position;
+            bool pickable = OnLines && line == null;
             for (var kind = LineKind.Highway; kind <= LineKind.Local; kind++)
                 foreach (var l in Lines.All)
                 {
-                    if (l.Kind != kind || l == editing || l == chosen) continue;
+                    if (l.Kind != kind || l == editing || (!pickable && l == chosen)) continue;
                     for (int i = 0; i < l.Marks.Length; i++)
                     {
                         // 화면에서 300px 쯤 떨어지게 둘 · 넷 · 여덟째마다. 카메라가 움직여도 자리는 그대로
@@ -225,11 +274,11 @@ namespace RoadManager.Signs
                         if (i % each != (l.Marks.Length > each ? each / 2 : l.Marks.Length / 2)) continue;
                         var s = cam.WorldToScreenPoint(l.Marks[i]);
                         if (s.z <= 0f || !Open && Draw.IsOccludedByGame(s)) continue;
-                        if (l.Tag == null || l.Drawn && (l.Badge == null || l.DrawnAt != Draw.S))
+                        if (l.Tag == null || l.Drawn && (l.Badge == null || l.DrawnAt != stamp))
                         {
                             l.Tag = l.Label;
-                            l.Badge = Badge(l, Size, Size);
-                            l.DrawnAt = Draw.S;
+                            l.Badge = Badge(l, size, size);
+                            l.DrawnAt = stamp;
                             l.Drawn = l.Badge != null;
                         }
                         var badge = l.Badge;
@@ -237,6 +286,12 @@ namespace RoadManager.Signs
                         var r = badge == null ? MapLabel.At(at, l.Tag) : Sharp(at, badge);
                         if (r.xMax < 0f || r.x > Draw.Width || r.yMax < 0f || r.y > Draw.Height || Crowded(r)) continue;
                         placed.Add(r);
+                        if (pickable)
+                        {
+                            routeHits.Add(new KeyValuePair<Rect, Line>(r, l));
+                            if (l == chosen || Draw.Hover(r))
+                                Draw.Round(new Rect(r.x - 2f, r.y - 2f, r.width + 4f, r.height + 4f), l == chosen ? Pal.MapArea : Pal.RoadSignInk, Ux.RadiusTag);
+                        }
                         if (badge != null) Draw.Image(r, badge, 1f, ScaleMode.StretchToFill);
                         else MapLabel.Paint(r, l.Tag);
                     }
@@ -321,7 +376,7 @@ namespace RoadManager.Signs
 
         static void LineForm(float w)
         {
-            Note(w, "시작과 끝을 누르면 길을 따라 이어져요.");
+            Note(w, namingHighway ? "고속도로를 누르고 양방향 경로를 확인한 뒤 이름을 저장하세요." : "시작과 끝을 누르면 길을 따라 이어져요.");
             Segmented.In(new Rect(Pad, fy, w, FieldH), Countries, line.Japan ? 1 : 0, out int c, true);
             if (c >= 0) japan = line.Japan = c == 1;
             fy += FieldH + Ux.Step16;
@@ -478,6 +533,16 @@ namespace RoadManager.Signs
                 Setting.Current.RouteMarks = !Setting.Current.RouteMarks;
                 Setting.Save();
             }
+            int markSize = Mathf.Clamp(Setting.Current.RouteMarkSize, 20, 56);
+            Stepper.In(Labelled("마크 크기", w), markSize + "px", () => ShiftRouteMark(-4), () => ShiftRouteMark(4), "작게", "크게", canMinus: markSize > 20, canPlus: markSize < 56);
+            if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "고속도로 이름 지정", Tone.Neutral, default, default))
+            {
+                Begin(null);
+                line.Kind = LineKind.Highway;
+                line.Posts = false;
+                namingHighway = true;
+            }
+            fy += Ux.BtnH + Gap;
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "새 노선 긋기", Tone.Primary, default, default)) Begin(null);
             fy += Ux.BtnH;
         }

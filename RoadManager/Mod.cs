@@ -29,6 +29,10 @@ namespace RoadManager
         static readonly CSModernRelease[] Changelog =
         {
             new(Version, "2026-12-29",
+                "[개선] 고속도로 지도 오버레이: 일본 고속도로 번호 마크를 모따기 3겹 녹색 · 흰색 테두리 디자인으로 바꾸고, 노선 마크와 분기점 · 나들목 표지 크기를 조절할 수 있어요",
+                "[수정] 분기점 · 나들목이나 분리된 고속도로 노선 오버레이를 수정하려고 눌렀을 때 반응이 없던 문제를 고쳤어요",
+                "[신규] 노선에서 고속도로 이름 지정을 누르고 도로를 선택하면 분기점 사이의 구간을 찾아 이름을 붙일 수 있어요",
+                "[신규] 노면 표시(자동 마킹): 보도가 있는 3갈래 이상 교차로에 횡단보도와 진입 차로 정지선을 자체 렌더링으로 그려요. 교차로를 눌러 개별 추가 · 진입로별 수정하거나 '모든 교차로 자동 마킹'으로 한 번에 적용해요",
                 "[신규] 도로 옆 검은 테두리 지우기: 땅이 뚝 떨어지는 곳에서 도로 가장자리가 시커멓게 물들던 것을 지워요. 도로 테두리 지우기 모드를 이 모드에 합친 것이라 그 모드는 꺼도 돼요. 설정에서 끌 수 있어요",
                 "[신규] 대중교통 모드와 이어져요. 그 모드에서 정한 방위 도시와 요금소 이름이 안내판에 들어가고, 교통 상황판의 막히는 길에 지나는 버스 노선 수가 보여요",
                 "[수정] 대중교통 모드로 구역을 지정한 고속도로에서 안내판 기둥이 갓길 안쪽에 서던 것을 고쳤어요",
@@ -130,8 +134,14 @@ namespace RoadManager
         /// <summary>평소 화면에서도 길 위에 노선 표시(국도 · 고속도로 마크와 번호)를 띄움.</summary>
         public bool RouteMarks = true;
 
+        /// <summary>지도 위 노선 마크 크기(논리 px, 20 ~ 56).</summary>
+        public int RouteMarkSize = 32;
+
         /// <summary>평소 화면에서도 분기점(JCT) · 나들목(IC)의 번호와 이름을 띄움.</summary>
         public bool PlaceMarks = true;
+
+        /// <summary>지도 위 분기점 · 나들목 표지 크기(%, 70 ~ 140).</summary>
+        public int PlaceMarkSize = 100;
 
         /// <summary>차 정보 창 아래에 나가는 나들목 · 쉬는 휴게소를 알림.</summary>
         public bool CarNotes = true;
@@ -220,6 +230,8 @@ namespace RoadManager
             Fixtures.Fences.Reset();
             Fixtures.FixtureSave.Clear();
             Fixtures.Walls.Clear();
+            Markings.Paint.Reset();
+            Markings.MarkingSave.Clear();
             Signs.SignSave.Clear();
             Signals.Restore();
         }

@@ -149,6 +149,15 @@ namespace RoadManager.Roads
             Seg(22, 14, 2, 1, 1, true, 280f);
             Seg(23, 14, 15, 1, 1, true, 310f);
             var w = new Walk(nodes, segs, i => ways[i], i => lanes[i], i => fast[i]);
+            if (w.HighwayEnd(2, true).x != 996f || w.HighwayEnd(2, false).x != 604f)
+                return "고속도로 이름 구간의 합류점과 분기점";
+            ways[22] = 0;
+            if (w.HighwayEnd(1, true).x != 996f || w.HighwayEnd(2, false).x != 4f)
+                return "고속도로 이름 구간의 분기점과 시작점";
+            fast[2] = false;
+            if (w.HighwayEnd(1, true).x != 596f) return "고속도로 이름이 일반도로까지 이어짐";
+            fast[2] = true;
+            ways[22] = 1;
             // 고속도로 연결로가 일반도로 교차로에서 끝나는 곳은 갈라지는 곳이 아님
             fast[21] = false;
             fast[13] = true;

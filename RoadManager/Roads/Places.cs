@@ -230,14 +230,17 @@ namespace RoadManager.Roads
 
         static Place Shown(Place p) => p == null || p.Kind == PlaceKind.Not ? null : p;
 
-        /// <summary>가까운 곳(only = 이 종류만).</summary>
+        /// <summary>가까운 곳(only = 이 종류만). 휴게소처럼 상 · 하행 자리가 따로 있는 곳은 모든 자리까지 잼.</summary>
         internal static Place Near(Vector3 at, float reach, PlaceKind? only = null)
         {
             Place best = null;
             foreach (var p in All)
             {
+                if (p.Kind == PlaceKind.Not || only != null && p.Kind != only) continue;
                 float d = SignTool.Flat(p.At, at);
-                if (d >= reach || p.Kind == PlaceKind.Not || only != null && p.Kind != only) continue;
+                for (int i = 0; i < p.Spots; i++)
+                    if (p.Spot(i, out var sp, out _)) d = Mathf.Min(d, SignTool.Flat(sp, at));
+                if (d >= reach) continue;
                 reach = d;
                 best = p;
             }

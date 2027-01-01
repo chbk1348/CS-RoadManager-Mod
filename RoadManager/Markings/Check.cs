@@ -1,0 +1,51 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace RoadManager.Markings
+{
+    /// <summary>노면 표시 자가 검사(문제 없으면 null). 게임 밖에서도 돌아감.</summary>
+    internal static class Check
+    {
+        internal static string Run()
+        {
+            // 구간 병합: 좁은 중앙분리대(1m)는 합치고, 넓은 분리대(3m)는 나눔
+            var merged = Paint.MergeBands(new List<Band> { new(-6f, -0.5f), new(0.5f, 6f) }, 2.5f);
+            if (merged.Count != 1 || merged[0].A != -6f || merged[0].B != 6f) return "좁은 분리대 병합";
+            var split = Paint.MergeBands(new List<Band> { new(-8f, -2f), new(2f, 8f) }, 2.5f);
+            if (split.Count != 2 || split[0].B != -2f || split[1].A != 2f) return "넓은 분리대 분리";
+
+            // 횡단보도 줄무늬: 폭 7m 안 좌우 대칭
+            var stripes = Paint.Stripes(-3.5f, 3.5f);
+            if (stripes.Count < 6 || Mathf.Abs((stripes[0].A + stripes[stripes.Count - 1].B)) > 0.001f) return "줄무늬 대칭";
+            if (Paint.Stripes(0f, 0.2f).Count != 0) return "좁은 구간 줄무늬";
+
+            // 좁은 교차로 클램프: 중심 1.5m 안으로 침범하지 않음
+            Paint.CrosswalkSpan(12f, 3.2f, out float f1, out float b1);
+            if (Mathf.Abs(b1 - (-0.25f)) > 0.001f || Mathf.Abs(f1 - (-3.45f)) > 0.001f) return "일반 교차로 위치";
+            Paint.CrosswalkSpan(3f, 3.2f, out float f2, out float b2);
+            if (-f2 > 1.501f || Mathf.Abs((b2 - f2) - 3.2f) > 0.001f) return "좁은 교차로 클램프";
+
+            // 사각형 법선이 항상 위(+Y)를 보고 감기 방향이 맞음
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var u = new List<Vector2>();
+            var t = new List<int>();
+            Paint.Quad(v, n, u, t, new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1));
+            Paint.Quad(v, n, u, t, new Vector3(0, 0, 0), new Vector3(0, 0, 1), new Vector3(1, 0, 1), new Vector3(1, 0, 0));
+            for (int i = 0; i < t.Count; i += 3)
+            {
+                var c = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
+                if (c.y <= 0f || n[t[i]].y <= 0f) return "사각형 법선 방향";
+            }
+
+            // 저장 왕복(65535 넘는 번호 포함) 및 손상 원본 보존
+            var raw = new List<byte[]>();
+            var m = new Marking { Node = 40000, At = new Vector3(12.5f, 3.2f, -45.7f), Crosswalk = true, StopLine = false, Japan = true, ArmMask = 0b10101 };
+            raw.Add(new byte[] { 1, 2, 3 });
+            var broken = new List<byte[]>();
+            var back = MarkingSave.Unpack(MarkingSave.Pack(new[] { m }, raw), broken);
+            if (back.Length != 1 || broken.Count != 1 || back[0].Node != 40000 || back[0].StopLine || !back[0].Japan || back[0].ArmMask != 0b10101 || (back[0].At - m.At).sqrMagnitude > 1e-5f) return "노면 표시 저장 왕복";
+            return null;
+        }
+    }
+}

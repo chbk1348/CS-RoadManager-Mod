@@ -79,6 +79,8 @@ namespace RoadManager.Signs
             if (flow != null) return "교통: " + flow;
             string fix = Fixtures.Check.Run(dump);
             if (fix != null) return "시설물: " + fix;
+            string mark = Markings.Check.Run();
+            if (mark != null) return "노면 표시: " + mark;
             var post = new Sign { Kind = Kind.JpPost, Text = new[] { "12" } };
             foreach (bool rough in new[] { false, true })
                 if (Frame(post, Arrange(post), rough).T.Count == 0) return "거리 표지";
