@@ -192,20 +192,23 @@ namespace RoadManager.Signs
         internal static void LineOverlay(RenderManager.CameraInfo cam)
         {
             var hot = line ?? chosen;
-            if (hot != null)
-            {
-                float w = MapStroke.Width(3f, 24f);
-                int n = 0;
-                foreach (var c in hot.Shown)
-                    if (cam.Intersect(c.GetBounds())) n++;
-                // 조각이 많이 보이면(멀리서 긴 노선) 테두리를 빼 그리는 수를 줄임
-                if (n < 200)
-                    foreach (var c in hot.Shown)
-                        if (cam.Intersect(c.GetBounds())) MapStroke.Curve(cam, c, MapStroke.Halo(Pal.MapArea), MapStroke.HaloWidth(w));
-                foreach (var c in hot.Shown)
-                    if (cam.Intersect(c.GetBounds())) MapStroke.Curve(cam, c, Pal.MapArea, w);
-            }
+            if (hot != null) Stroke(cam, hot.Shown);
             if (aimed) CSModernUX.Marks.Ring(cam, Pal.MapArea, aim, CSModernUX.Marks.Tier.L);
+        }
+
+        /// <summary>길을 따라 한 줄로.</summary>
+        internal static void Stroke(RenderManager.CameraInfo cam, ColossalFramework.Math.Bezier3[] way)
+        {
+            float w = MapStroke.Width(3f, 24f);
+            int n = 0;
+            foreach (var c in way)
+                if (cam.Intersect(c.GetBounds())) n++;
+            // 조각이 많이 보이면(멀리서 긴 노선) 테두리를 빼 그리는 수를 줄임
+            if (n < 200)
+                foreach (var c in way)
+                    if (cam.Intersect(c.GetBounds())) MapStroke.Curve(cam, c, MapStroke.Halo(Pal.MapArea), MapStroke.HaloWidth(w));
+            foreach (var c in way)
+                if (cam.Intersect(c.GetBounds())) MapStroke.Curve(cam, c, Pal.MapArea, w);
         }
 
         static readonly Dictionary<string, Texture2D> badges = new();

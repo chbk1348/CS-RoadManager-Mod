@@ -328,6 +328,7 @@ namespace RoadManager.Signs
             if (OnPlaces || tool.Row >= 0) PlaceLabels();
             else if (Setting.Current.PlaceMarks) PlaceMarks();
             LedLabel();
+            FarLabels();
             DialPaint();
             if (OnFixture) FixtureLabel();
             if (OnMarking) MarkingLabel();

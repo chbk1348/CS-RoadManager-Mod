@@ -709,6 +709,7 @@ namespace RoadManager.Signs
             if (Editor.OnSet) Editor.SetOverlay(cam);
             if (Editor.OnFlow) Editor.FlowOverlay(cam);
             if (Editor.OnPlaces) Editor.PlaceOverlay(cam);
+            if ((Draft ?? Editor.Picked) is { To: { Length: > 0 } } far && (Draft == null || Placed)) Editor.Stroke(cam, Route.Shown(far));
             foreach (var t in (Draft ?? Editor.Picked)?.To ?? none)
                 if (t.Set) Marks.Disc(cam, Pal.MapArea, t.At, Marks.Tier.M);
             if (Row >= 0 && spotted) Marks.Ring(cam, Pal.MapArea, spot, Marks.Tier.L);

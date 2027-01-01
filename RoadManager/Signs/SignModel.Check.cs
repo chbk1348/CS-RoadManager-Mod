@@ -122,6 +122,12 @@ namespace RoadManager.Signs
             if (r.From(3, 0.75f, true) != 775f) return "지나친 뒤 한 바퀴 " + r.From(3, 0.75f, true);
             string Way(ushort seg, float at, bool toEnd) => string.Join(" ", r.Path(seg, at, toEnd).ConvertAll(s => s.Seg + (s.ToEnd ? "+" : "-")).ToArray());
             if (Way(3, 0.75f, true) != "3+ 4+ 1+ 2+ 3+" || Way(3, 0.25f, true) != "3+" || Way(5, 0.5f, false) != "5- 2+ 3+") return "지나는 구간 " + Way(3, 0.75f, true);
+            string Cut(bool on, float from, float to)
+            {
+                Route.Part(on, from, to, out float a, out float b);
+                return a + "~" + b;
+            }
+            if (Cut(true, 0.25f, -1f) != "0.25~1" || Cut(false, 0.25f, -1f) != "0~0.25" || Cut(true, -1f, 0.5f) != "0~0.5" || Cut(false, -1f, 0.5f) != "0.5~1" || Cut(true, 0.25f, 0.5f) != "0.25~0.5" || Cut(false, 0.75f, 0.5f) != "0.5~0.75") return "지나는 길 자르기";
             if (r.Best(5, 0.5f, 3, out bool end) != 175f || end || r.Best(3, 0.25f, 1, out end) != 25f || !end) return "가까운 쪽";
             if (r.From(5, 0.5f, false) != 175f) return "옆길에서 " + r.From(5, 0.5f, false);
             // 가까운 값은 다 재기 전에도 굳음 · 목적지를 바꿔 다시 재기

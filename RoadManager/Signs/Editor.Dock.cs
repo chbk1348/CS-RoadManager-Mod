@@ -394,6 +394,20 @@ namespace RoadManager.Signs
             if (Moving == null && Picked == s) Settle(s, w);
         }
 
+        /// <summary>이정표의 목적지마다 지명과 거리를 지도에.</summary>
+        static void FarLabels()
+        {
+            var s = tool.Draft ?? Picked;
+            if (!Draw.Repaint || s == null || !Faces.Miles(s.Kind)) return;
+            int size = s.Text.Length / s.To.Length;
+            for (int i = 0; i < s.To.Length; i++)
+            {
+                if (!s.To[i].Set) continue;
+                string name = s.Text[i * size + Faces.NameAt(s.Kind)];
+                MapLabel.Put(Camera.main, s.To[i].At, name.Length > 0 ? name : "목적지 " + (i + 1), s.To[i].Distance > 0 ? Sign.Far(s.To[i].Distance) : "길이 이어지지 않아요");
+            }
+        }
+
         static string How(Sign s)
         {
             if (tool.Row >= 0) return "지도에서 목적지 길을 누르세요. 분기점 · 나들목을 누르면 이름도 들어가요.";

@@ -242,6 +242,54 @@ namespace RoadManager.Signs
             return all;
         }
 
+        static readonly ColossalFramework.Math.Bezier3[] nothing = new ColossalFramework.Math.Bezier3[0];
+        static ColossalFramework.Math.Bezier3[] shown = nothing;
+        static Sign shownOf;
+        static float shownNext;
+
+        /// <summary>고른 이정표에서 목적지들까지 지나는 길(지도에 그릴 것). 대어 보는 판은 마우스를 따라 움직이고 도로와 목적지도 바뀌므로 0.3초마다 다시 구하고, 덜 쟀으면 앞의 것을 둠.</summary>
+        internal static ColossalFramework.Math.Bezier3[] Shown(Sign s)
+        {
+            if (shownOf == s && Time.realtimeSinceStartup < shownNext) return shown;
+            shownNext = Time.realtimeSinceStartup + 0.3f;
+            if (shownOf != s) shown = nothing;
+            shownOf = s;
+            if (!Road(s, out ushort seg, out var mid, out bool toEnd)) return shown = nothing;
+            float at = Along(seg, mid);
+            foreach (var t in s.To)
+                if (t.Set && To(t.At)?.From(seg, at, toEnd) < 0f) return shown;
+            var all = new List<ColossalFramework.Math.Bezier3>();
+            var drawn = new HashSet<ushort>();
+            bool begun = false;
+            foreach (var t in s.To)
+            {
+                var way = t.Set ? To(t.At) : null;
+                if (way == null || way.From(seg, at, toEnd) <= 0f) continue;
+                var path = way.Path(seg, at, toEnd);
+                for (int i = 0; i < path.Count; i++)
+                {
+                    bool last = i == path.Count - 1;
+                    // 가는 길은 거의 겹침: 통째로 지나는 구간은 한 번만, 첫 구간도 한 번만, 끝 구간은 저마다 잘라 그림
+                    if (i == 0 && !last)
+                    {
+                        if (begun) continue;
+                        begun = true;
+                    }
+                    else if (last ? drawn.Contains(path[i].Seg) : !drawn.Add(path[i].Seg)) continue;
+                    Part(path[i].ToEnd, i == 0 ? at : -1f, last ? way.goalAt : -1f, out float a, out float b);
+                    if (b > a) all.Add(MapStroke.Road(path[i].Seg).Cut(a, b));
+                }
+            }
+            return shown = all.ToArray();
+        }
+
+        /// <summary>한 구간에서 지나는 곳(0 = 시작, 1 = 끝). from · to = 들어선 자리와 멈추는 자리(−1 = 끝까지).</summary>
+        internal static void Part(bool toEnd, float from, float to, out float a, out float b)
+        {
+            a = toEnd ? from < 0f ? 0f : from : to < 0f ? 0f : to;
+            b = toEnd ? to < 0f ? 1f : to : from < 0f ? 1f : from;
+        }
+
         /// <summary>놓은 안내판의 거리를 다시 잼(차례가 오면).</summary>
         internal static void Again(Sign s)
         {
@@ -262,6 +310,8 @@ namespace RoadManager.Signs
             known.Clear();
             spare.Clear();
             jobs.Clear();
+            shown = nothing;
+            shownOf = null;
             scan = 0;
             sum = last = 0;
             roads = -1;
