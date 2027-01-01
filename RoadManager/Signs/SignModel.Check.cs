@@ -81,6 +81,8 @@ namespace RoadManager.Signs
             if ((Roads.Numbers.Empty(row) >> 3 & 1) != 0 || (Roads.Numbers.Empty(row) >> 9 & 1) == 0) return "번호만 적은 줄";
             string cut = CheckOff();
             if (cut != null) return "켜고 끄기: " + cut;
+            string sub = CheckSub();
+            if (sub != null) return "보조판: " + sub;
             string list = CheckList();
             if (list != null) return "목록: " + list;
             // 문형에서 길게 적은 일본 전광판 문구를 기둥으로 옮겨도 글 칸이 자르지 않음
@@ -166,7 +168,7 @@ namespace RoadManager.Signs
                     s.Write(new BinaryWriter(ms));
                     var data = ms.ToArray();
                     if (Sign.Read(new BinaryReader(new MemoryStream(data))).Off != s.Off) return k + " 저장";
-                    System.Array.Resize(ref data, data.Length - 1);
+                    System.Array.Resize(ref data, data.Length - 2);
                     if (Sign.Read(new BinaryReader(new MemoryStream(data))).Off != 0) return k + " 예전 저장";
                 }
             }
@@ -201,6 +203,52 @@ namespace RoadManager.Signs
                                     if (site.Map[i] >= 0 && form.Text[site.Map[i]].Length > 0 && form.Hides(site.Map[i]) != (t[i].Length == 0)) return $"세트 {sets[n]} {form.Off} → {kind} 칸 {i}";
                             }
                 }
+            return null;
+        }
+
+        /// <summary>글 · 표지 바로 아래에 달리고 아래 높이는 그대로 · 저장 · 거리.</summary>
+        static string CheckSub()
+        {
+            if (Faces.SubText(true, false, "100m") != "100m 앞부터" || Faces.SubText(true, true, "500m") != "여기부터 500m" || Faces.SubText(false, false, "100m") != "この先100m" || Faces.SubText(false, true, "50m") != "ここから50m") return "글";
+            foreach (var m in NoticeArt.All)
+            {
+                var s = Sign.New(m.Japan ? Kind.JpNotice : Kind.KrNotice);
+                s.Text[0] = m.Code;
+                s.Distance = 300;
+                var bare = Arrange(s);
+                if (bare.Length != 1) return "없음인데 판이 둘";
+                for (byte n = 1; n <= 2; n++)
+                {
+                    s.Sub = n;
+                    s.Distance = 1200;
+                    var all = Arrange(s);
+                    if (all.Length != 2 || all[1].Y != bare[0].Y || Mathf.Abs(all[0].Y - all[1].Y - all[1].Plate.Tall(all[1].Width) - SubGap) > 0.001f || Mathf.Abs(all[1].Width - 0.6f) > 0.001f) return "자리 " + m.Code;
+                    using var ms = new MemoryStream();
+                    s.Goal = new Dest { Set = true, At = Vector3.one };
+                    s.Write(new BinaryWriter(ms));
+                    var data = ms.ToArray();
+                    var back = Sign.Read(new BinaryReader(new MemoryStream(data)));
+                    if (back.Sub != n || back.Distance != 1200 || !back.Goal.Set) return "저장";
+                    System.Array.Resize(ref data, data.Length - 1);
+                    back = Sign.Read(new BinaryReader(new MemoryStream(data)));
+                    if (back.Sub != 0 || Arrange(back).Length != 1) return "예전 저장";
+                    s.Distance = 0;
+                    if (Arrange(s).Length != 1) return "거리를 모르는 판";
+                    if (Editor.Ail(s, Editor.Ails(s, false)) != "찍은 자리까지 길이 끊겼어요" || Editor.Ails(s, true) != 0) return "끊긴 길";
+                }
+            }
+            // 가까워도 적음 · 앞으로 옮기면 그만큼 줄어듦 · 지나쳐도 가장 작은 값 · 끊기면 0. 출구 예고의 100m 안은 전처럼 안 적음
+            var at = Sign.New(Kind.KrNotice);
+            at.Sub = 1;
+            if (Route.Told(at, 52f) != 50 || Route.Told(at, 0f) != 0) return "찍은 곳까지";
+            if (Route.Told(at, 82f, 30f) != 50 || Route.Told(at, 82f, -40f) != 100 || Route.Told(at, 12f, 30f) != 10 || Route.Told(Sign.New(Kind.KrAhead), 82f) != 0) return "옮긴 표지";
+            at.Distance = 70;
+            if (SignTool.Ahead(at, 0, Vector3.zero, true) != 70) return "손으로 정한 거리";
+            foreach (int m in new[] { 10, 90, 100, 950, 1000, 4900 })
+            {
+                int up = m + Editor.Rung(m);
+                if (up - Editor.Rung(up - 1) != m || SignTool.Round(up) != up) return "거리 한 칸 " + m;
+            }
             return null;
         }
 
@@ -257,6 +305,7 @@ namespace RoadManager.Signs
                 s.Show = 5;
                 s.Period = 9;
                 s.Set = s.Place = 3;
+                if (Faces.Notice(k)) s.Sub = 2;
                 s.Distance = 700;
                 s.Auto = 0;
                 s.Turn = 20f;
@@ -270,7 +319,7 @@ namespace RoadManager.Signs
                 if (shot != null) return k + " " + shot;
                 var made = s.Alike();
                 if (made.Kind != k || !made.Blue || !made.Etc || !made.Ahead || made.Off != s.Off || made.Show != 5 || made.Period != 9) return "모양이 다름 " + k;
-                if (made.Set != 0 || made.Place != 0 || made.Distance != 0 || made.Goal.Set || made.Turn != 0f || made.Shift != Vector3.zero || made.At != Vector3.zero || made.Auto != Roads.Numbers.Slots(k) || made.Link[0] != 0) return "모양 말고도 따라옴 " + k;
+                if (made.Set != 0 || made.Place != 0 || made.Distance != (s.Sub != 0 ? Sign.SubFirst : 0) || made.Sub != s.Sub || made.Goal.Set || made.Turn != 0f || made.Shift != Vector3.zero || made.At != Vector3.zero || made.Auto != Roads.Numbers.Slots(k) || made.Link[0] != 0) return "모양 말고도 따라옴 " + k;
                 foreach (var t in made.To)
                     if (t.Set || t.Distance != 0) return "목적지가 따라옴 " + k;
                 for (int i = 0; i < d.Length; i++)

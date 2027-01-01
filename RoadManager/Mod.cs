@@ -29,6 +29,7 @@ namespace RoadManager
         static readonly CSModernRelease[] Changelog =
         {
             new(Version, "2026-12-29",
+                "[신규] 주의 · 지시 표지 아래에 거리 보조판을 달아요. '100m 앞부터'와 '여기부터 500m'(일본은 この先100m, ここから50m) 가운데 고르고, 거리를 정하거나 지도에서 자리를 찍으면 도로를 따라 재요",
                 "[신규] 놓은 안내판을 지명이나 노선 번호로 찾고 종류로 골라 봐요. 서 있던 길을 못 찾거나, 목적지까지 길이 끊겼거나, 빈 칸이 남은 안내판은 '확인 필요'로 모아 까닭을 알려 줘요",
                 "[신규] 놓은 안내판을 고르고 '같은 모양으로 놓기'를 누르면 바탕, 기둥, 켜고 끈 것을 그대로 가져와 다른 길에 놓아요. 지명과 번호는 새 길을 보고 채워요",
                 "[개선] 놓은 안내판 목록에 표지판 그림이 보이고, 찾은 안내판만 자동으로 채울 수 있어요",
@@ -234,6 +235,7 @@ namespace RoadManager
             host = new GameObject("RoadManager");
             host.AddComponent<Host>();
             Roads.Places.Again();
+            Signs.Route.Clear(); // 앞 도시의 마지막 프레임이 남긴 것 없이 거리를 다시 재게
             Roads.Edges.Start();
         }
 

@@ -241,7 +241,7 @@ namespace RoadManager.Signs
             var at = new Rect(r.x + Pad, r.y + Pad, r.width - Pad * 2f, r.height - Pad * 2f);
             if (Faces.Notice(s.Kind))
             {
-                ScrollArea.In(r, "rmMarks", markH, true, NoticeMarks);
+                NoticeStage(s, r);
                 return;
             }
             var strip = new Rect(at.x, at.yMax - FieldH, at.width, FieldH);
@@ -414,6 +414,7 @@ namespace RoadManager.Signs
                 }
             }
             if (Faces.Led(s.Kind)) LedTopics(s, w);
+            if (Faces.Notice(s.Kind) && s.Sub != 0) NoticeFar(s, w);
             string cut = s.Goal.Set ? "바로 앞이거나 길이 끊김" : "못 찾음";
             if (Faces.Exit(s.Kind) || s.Ahead) Fact(w, "나가는 곳까지", s.Distance > 0 ? s.DistanceText : cut);
             if (Faces.Stop(s.Kind)) Fact(w, Faces.Rest(s.Kind) ? "휴게소까지" : "요금소까지", s.Distance > 0 ? s.DistanceText : cut);
@@ -434,7 +435,13 @@ namespace RoadManager.Signs
         static void FarLabels()
         {
             var s = tool.Draft ?? Picked;
-            if (!Draw.Repaint || s == null || !Faces.Miles(s.Kind)) return;
+            if (!Draw.Repaint || s == null) return;
+            if (Faces.Notice(s.Kind))
+            {
+                foreach (var t in Route.Ends(s)) MapLabel.Put(Camera.main, t.At, s.Sub == 2 ? "구간 끝" : s.Title, t.Distance > 0 ? s.DistanceText : Measuring(s) ? "재는 중" : "길이 이어지지 않아요");
+                return;
+            }
+            if (!Faces.Miles(s.Kind)) return;
             int size = s.Text.Length / s.To.Length;
             for (int i = 0; i < s.To.Length; i++)
             {
@@ -446,6 +453,7 @@ namespace RoadManager.Signs
 
         static string How(Sign s)
         {
+            if (tool.Row >= 0 && Faces.Notice(s.Kind)) return PickHow(s);
             if (tool.Row >= 0) return "지도에서 목적지 길을 누르세요. 분기점 · 나들목을 누르면 이름도 들어가요.";
             if (loose) return "지도에서 놓을 자리를 누르세요. 누른 자리에 그대로 서요.";
             if (Faces.Led(s.Kind)) return Faces.Gantry(s.Kind) ? "고속도로를 누르면 문형에 달려요." : "길가를 누르면 기둥에 달려요.";

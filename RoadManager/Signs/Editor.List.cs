@@ -92,6 +92,7 @@ namespace RoadManager.Signs
             if (s.Astray) return Lost;
             for (int i = 0; i < s.To.Length && !measuring; i++)
                 if (s.To[i].Set && s.To[i].Distance == 0) return Cut + i;
+            if (s.Sub != 0 && s.Goal.Set && s.Distance == 0 && !measuring) return Cut;
             for (int n = 0; n < 3; n++)
                 if (Numbers.Gap(s, n) != null) return Faces.Street(s.Kind) ? NoStreet : 2 + n;
             return 0;
@@ -99,6 +100,7 @@ namespace RoadManager.Signs
 
         internal static string Ail(Sign s, int why)
         {
+            if (why >= Cut && s.To.Length == 0) return "찍은 자리까지 길이 끊겼어요";
             if (why >= Cut)
             {
                 string name = s.Text[(why - Cut) * (s.Text.Length / s.To.Length) + Faces.NameAt(s.Kind)];

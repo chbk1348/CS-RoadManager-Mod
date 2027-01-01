@@ -95,6 +95,7 @@ namespace RoadManager.Signs
             for (int i = 0; i < drafts.Length; i++) drafts[i] ??= Sign.New(i < 8 ? (Kind)i : Kind.KrFork);
             if (tool == null) tool = tc.gameObject.GetComponent<SignTool>() ?? tc.gameObject.AddComponent<SignTool>();
             tc.CurrentTool = tool;
+            EndMove(); // 옮기던 채로 닫았을 수 있음(Lift 가 Moving 을 씀)
             Lift();
             Route.AgainAll();
             Lines.SolveAll();
@@ -193,7 +194,14 @@ namespace RoadManager.Signs
         public static void Aim(Vector3 at)
         {
             var s = Current;
-            if (s != null && tool.Row < s.To.Length)
+            if (s != null && Faces.Notice(s.Kind))
+            {
+                s.Goal = new Dest { Set = true, At = at };
+                s.Distance = 0; // 손으로 정한 값을 잰 값처럼 보이지 않게
+                s.Waiting = true;
+                if (pane == Pane.List && Moving == null) Route.Again(s);
+            }
+            else if (s != null && tool.Row < s.To.Length)
             {
                 s.To[tool.Row] = new Dest { Set = true, At = at };
                 Numbers.Untie(s, tool.Row * (s.Text.Length / s.To.Length));
@@ -595,7 +603,7 @@ namespace RoadManager.Signs
             all[at] = made;
             SignSave.All = all;
             World.Free(s);
-            Picked = made;
+            if (Picked == s) Picked = made; // 되돌리기를 누를 때는 다른 판을 고치고 있을 수 있음
             Route.Again(made);
         }
 

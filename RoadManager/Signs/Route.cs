@@ -221,16 +221,34 @@ namespace RoadManager.Signs
             return r;
         }
 
+        /// <summary>Goal 까지 잰 거리(d, 0 = 길이 끊김)를 판에 적을 값으로. 갈라지는 곳 바로 앞의 판에는 안 적음(출구점). 보조판은 가까워도 적고, 표지를 잰 자리보다 앞으로(ahead) 옮긴 만큼 덞.</summary>
+        internal static int Told(Sign s, float d, float ahead = 0f) => s.Sub != 0 ? d > 0f ? SignTool.Round(Mathf.Max(1f, d - ahead)) : 0 : d < 100f ? 0 : SignTool.Round(d);
+
+        static readonly Dest[] one = new Dest[1], none = new Dest[0];
+
+        /// <summary>지도에서 찍은 목적지들(이정표의 줄 · 보조판이 재는 곳). 다음에 부를 때까지만 씀.</summary>
+        internal static Dest[] Ends(Sign s)
+        {
+            if (!Faces.Notice(s.Kind)) return s.To;
+            if (s.Sub == 0 || !s.Goal.Set) return none;
+            one[0] = s.Goal;
+            one[0].Distance = s.Distance;
+            return one;
+        }
+
         /// <summary>목적지마다 거리를 적음. 아직 재는 중인 것이 있으면 false.</summary>
-        internal static bool Fill(Sign s, ushort seg, Vector3 at, bool toEnd)
+        internal static bool Fill(Sign s, ushort seg, Vector3 at, bool toEnd, float ahead = 0f)
         {
             bool all = true;
-            if (s.Goal.Set && (Faces.Exit(s.Kind) || Faces.Stop(s.Kind) || s.Ahead))
+            if (s.Goal.Set && (Faces.Exit(s.Kind) || Faces.Stop(s.Kind) || s.Ahead || s.Sub != 0))
             {
                 float d = To(s.Goal.At)?.From(seg, Along(seg, at), toEnd) ?? 0f;
-                // 갈라지는 곳 바로 앞의 판에는 거리를 안 적음(출구점)
                 if (d < 0f) all = false;
-                else s.Distance = d < 100f ? 0 : SignTool.Round(d);
+                else
+                {
+                    s.Distance = Told(s, d, ahead);
+                    s.Waiting = false;
+                }
             }
             for (int i = 0; i < s.To.Length; i++)
             {
@@ -254,14 +272,15 @@ namespace RoadManager.Signs
             shownNext = Time.realtimeSinceStartup + 0.3f;
             if (shownOf != s) shown = nothing;
             shownOf = s;
-            if (!Road(s, out ushort seg, out var mid, out bool toEnd)) return shown = nothing;
+            if (!Stand(s, out ushort seg, out var mid, out bool toEnd, out _)) return shown = nothing;
             float at = Along(seg, mid);
-            foreach (var t in s.To)
+            var ends = Ends(s);
+            foreach (var t in ends)
                 if (t.Set && To(t.At)?.From(seg, at, toEnd) < 0f) return shown;
             var all = new List<ColossalFramework.Math.Bezier3>();
             var drawn = new HashSet<ushort>();
             bool begun = false;
-            foreach (var t in s.To)
+            foreach (var t in ends)
             {
                 var way = t.Set ? To(t.At) : null;
                 if (way == null || way.From(seg, at, toEnd) <= 0f) continue;
@@ -294,7 +313,7 @@ namespace RoadManager.Signs
         internal static void Again(Sign s)
         {
             // 지금 거리가 0 이어도(길이 끊긴 동안 잼) 거리를 적는 종류면 다시 잼
-            if ((s.To.Length > 0 || s.Ahead || Faces.Exit(s.Kind) || Faces.Stop(s.Kind) || Faces.Sided(s.Kind) && s.Kind != Kind.KrOut || s.Kind == Kind.KrGuide) && !jobs.Contains(s)) jobs.Add(s);
+            if ((s.To.Length > 0 || s.Sub != 0 && s.Goal.Set || s.Ahead || Faces.Exit(s.Kind) || Faces.Stop(s.Kind) || Faces.Sided(s.Kind) && s.Kind != Kind.KrOut || s.Kind == Kind.KrGuide) && !jobs.Contains(s)) jobs.Add(s);
         }
 
         /// <summary>거리를 잴 차례를 기다리거나 재는 중.</summary>
@@ -315,12 +334,14 @@ namespace RoadManager.Signs
             jobs.Clear();
             shown = nothing;
             shownOf = null;
+            loaded = false;
             scan = 0;
             sum = last = 0;
             roads = -1;
             changedAt = -1f;
         }
 
+        static bool loaded;
         static int scan;
         static uint sum, last;
 
@@ -342,6 +363,13 @@ namespace RoadManager.Signs
         {
             try
             {
+                if (!loaded)
+                {
+                    // 도로를 고치고 다시 재기 전에 저장했을 수 있음
+                    loaded = true;
+                    foreach (var s in SignSave.All)
+                        if (s.Sub != 0) Again(s);
+                }
                 var net = Singleton<NetManager>.instance;
                 int now = net.m_segmentCount * 31 + net.m_nodeCount;
                 if (Swapped(net.m_segments.m_buffer)) changedAt = Time.realtimeSinceStartup;
@@ -363,23 +391,43 @@ namespace RoadManager.Signs
             catch (Exception e)
             {
                 Clear();
+                loaded = true; // 되풀이하지 않게
                 CSModernLog.Exception(e, "안내판 거리 재기 · 적힌 거리를 그대로 둠");
             }
         }
 
-        /// <summary>세워 둔 자리의 도로를 찾아 다시 잼. 도로가 없어졌으면 적힌 거리를 그대로 둠.</summary>
-        static bool Measure(Sign s)
+        /// <summary>세워 둔 자리의 도로를 찾아 다시 잼. 도로가 없어졌으면 적힌 거리를 그대로 둠(보조판은 비움).</summary>
+        internal static bool Measure(Sign s)
         {
-            if (!Road(s, out ushort seg, out var mid, out bool toEnd)) return true;
+            if (!Stand(s, out ushort seg, out var mid, out bool toEnd, out float ahead))
+            {
+                if (s.Sub == 0 || !s.Goal.Set) return true;
+                s.Distance = 0; // 어디서 재는지 모르는 거리를 판에 남기지 않음
+                s.Waiting = false;
+                Editor.Reshoot(s);
+                return true;
+            }
             s.Distance = SignTool.Ahead(s, seg, mid, toEnd);
             if (Faces.Sided(s.Kind)) s.ExitLeft = Bundle.LeftExit(s, seg, toEnd);
-            bool done = Fill(s, seg, mid, toEnd);
+            bool done = Fill(s, seg, mid, toEnd, ahead);
             if (done) Editor.Reshoot(s);
             return done;
         }
 
+        /// <summary>거리를 재기 시작할 자리. 보조판은 손으로 길 앞뒤로 옮긴 자리에서 재고, 거기서 길을 못 찾으면(굽은 길) 처음 자리에서 재어 옮긴 만큼(ahead) 덞.</summary>
+        static bool Stand(Sign s, out ushort seg, out Vector3 mid, out bool toEnd, out float ahead)
+        {
+            ahead = 0f;
+            bool moved = s.Sub != 0 && s.Goal.Set && s.Shift.z != 0f;
+            if (moved && Road(s, s.At + Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.forward * s.Shift.z, out seg, out mid, out toEnd)) return true;
+            if (moved) ahead = s.Shift.z;
+            return Road(s, out seg, out mid, out toEnd);
+        }
+
         /// <summary>세워 둔 안내판이 보는 도로와 그 자리 · 차가 가는 쪽.</summary>
-        internal static bool Road(Sign s, out ushort best, out Vector3 mid, out bool toEnd)
+        internal static bool Road(Sign s, out ushort best, out Vector3 mid, out bool toEnd) => Road(s, s.At, out best, out mid, out toEnd);
+
+        static bool Road(Sign s, Vector3 at, out ushort best, out Vector3 mid, out bool toEnd)
         {
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
             var go = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.forward;
@@ -387,12 +435,12 @@ namespace RoadManager.Signs
             float min = float.MaxValue;
             toEnd = false;
             mid = Vector3.zero;
-            SignTool.Around(s.At);
+            SignTool.Around(at);
             foreach (ushort id in SignTool.around)
             {
-                b[id].GetClosestPositionAndDirection(s.At, out var q, out var dir);
-                float along = Vector3.Dot(dir, go), d = SignTool.Flat(q, s.At);
-                if (d >= min || d > b[id].Info.m_halfWidth + 3f || Mathf.Abs(q.y - s.At.y) > 6f || Mathf.Abs(along) < 0.9f || (Ways(id) & (along > 0f ? 1 : 2)) == 0) continue;
+                b[id].GetClosestPositionAndDirection(at, out var q, out var dir);
+                float along = Vector3.Dot(dir, go), d = SignTool.Flat(q, at);
+                if (d >= min || d > b[id].Info.m_halfWidth + 3f || Mathf.Abs(q.y - at.y) > 6f || Mathf.Abs(along) < 0.9f || (Ways(id) & (along > 0f ? 1 : 2)) == 0) continue;
                 min = d;
                 best = id;
                 toEnd = along > 0f;

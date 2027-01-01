@@ -535,6 +535,64 @@ namespace RoadManager.Signs
             return new Plate { W = 100f, H = 100f * m.Tall, Ground = m.Edge, Meters = m.Meters, Rim = m.Rim, Draw = p => NoticeArt.Draw(p, m) };
         }
 
+        /// <summary>보조판의 글(한국 별표 6의 401 · 402, 일본 거리 · 구역 501).</summary>
+        internal static string SubText(bool korean, bool zone, string far) => korean ? zone ? "여기부터 " + far : far + " 앞부터" : (zone ? "ここから" : "この先") + far;
+
+        /// <summary>
+        /// 거리 · 구간 보조판. 한국은 60 × 20cm(글자 8cm, 모서리 2cm), 일본 도안은 위키미디어의 501(퍼블릭 도메인).
+        /// shortcut: 일본 판의 폭 60cm 는 어림, 실제 치수를 구하면 맞출 것.
+        /// </summary>
+        public static Plate Sub(bool korean, bool zone, string far)
+        {
+            string t = SubText(korean, zone, far);
+            return korean
+                ? new Plate
+                {
+                    W = 600f, H = 200f, Ground = W, Meters = 0.6f, Rim = Rounded(600f, 200f, 20f),
+                    Draw = p =>
+                    {
+                        p.Frame(12f, 12f, 576f, 176f, 5f, Ink, 12f);
+                        p.Text(300f, 132f, 88f, t, Ink, 0, 480f, true);
+                    },
+                }
+                : new Plate
+                {
+                    W = 1800f, H = 300f, Ground = W, Meters = 0.6f, Rim = Rounded(1800f, 300f, 50f),
+                    Draw = p =>
+                    {
+                        p.Frame(7f, 7f, 1786f, 286f, 14f, Ink, 50f);
+                        p.Text(900f, 222f, 205f, t, Ink, 0, 1420f);
+                    },
+                };
+        }
+
+        /// <summary>창에 보일 보조판(모서리 밖은 비침).</summary>
+        public static Plate SubIcon(bool korean, bool zone, string far)
+        {
+            var face = Sub(korean, zone, far);
+            var b = new Plate { W = face.W, H = face.H };
+            b.Draw = p =>
+            {
+                p.Rect(0f, 0f, b.W, b.H, face.Ground);
+                face.Draw(p);
+                p.Cut(face.Rim, b.W, b.H, b.Ground);
+            };
+            return b;
+        }
+
+        /// <summary>모서리가 둥근 네모의 윤곽(Plate.Rim).</summary>
+        static Pt[] Rounded(float w, float h, float r)
+        {
+            var all = new Pt[16];
+            for (int i = 0; i < all.Length; i++)
+            {
+                int q = i / 4;
+                double a = Math.PI * (1.0 + q * 0.5 + i % 4 / 6.0);
+                all[i] = new Pt(((q is 0 or 3 ? r : w - r) + r * (float)Math.Cos(a)) / w, 1f - ((q < 2 ? r : h - r) + r * (float)Math.Sin(a)) / h);
+            }
+            return all;
+        }
+
         /// <summary>목록에 보일 그림(바탕은 비침).</summary>
         public static Plate Icon(Mark m)
         {

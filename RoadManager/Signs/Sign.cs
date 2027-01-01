@@ -51,6 +51,10 @@ namespace RoadManager.Signs
         public bool Etc;
         /// <summary>판에서 끈 것. 글은 남으므로 켜면 돌아옴.</summary>
         public Piece Off;
+        /// <summary>주의 · 지시 표지 아래의 보조판: 0 없음 · 1 앞으로 남은 거리 · 2 이어지는 구간. 거리는 Distance, 지도에서 찍은 곳은 Goal(없으면 손으로 정한 거리).</summary>
+        public byte Sub;
+        /// <summary>보조판을 처음 달 때의 거리(m).</summary>
+        internal const int SubFirst = 100;
         /// <summary>판 폭 상한(m).</summary>
         public float Room;
         /// <summary>문형: 두 기둥의 옆 자리(차가 가는 쪽의 오른쪽이 +)와 발 높이 차이.</summary>
@@ -91,6 +95,8 @@ namespace RoadManager.Signs
         [NonSerialized] public bool Bad;
         /// <summary>목록에서 살핀 것: 한 번 살핌 · 서 있던 길을 못 찾음 · 그 길이 고속도로.</summary>
         [NonSerialized] public bool Seen, Astray, Fast;
+        /// <summary>찍은 곳까지의 거리를 아직 못 쟀음.</summary>
+        [NonSerialized] public bool Waiting;
         /// <summary>전광판이 지금 보는 상황과 화면들.</summary>
         [NonSerialized] public Leds.State Now;
         [NonSerialized] public Page[] Pages;
@@ -128,6 +134,8 @@ namespace RoadManager.Signs
             s.Off = Off;
             s.Show = Show;
             s.Period = Period;
+            s.Sub = Sub;
+            if (Sub != 0) s.Distance = SubFirst;
             var d = Faces.Defs(Kind);
             for (int i = 0; i < d.Length; i++)
                 if (d[i].Type is Field.Turn or Field.Shop or Field.Mark) s.Text[i] = Text[i];
@@ -256,6 +264,7 @@ namespace RoadManager.Signs
             w.Write(ExitLeft);
             w.Write(Etc);
             w.Write((byte)Off);
+            w.Write(Sub);
         }
 
         public static Sign Read(BinaryReader r)
@@ -339,6 +348,8 @@ namespace RoadManager.Signs
             s.ExitLeft = r.BaseStream.Position < r.BaseStream.Length ? r.ReadBoolean() : s.Left && (Faces.Gantry(s.Kind) || s.Kind == Kind.JpExitPole);
             if (r.BaseStream.Position < r.BaseStream.Length) s.Etc = r.ReadBoolean();
             if (r.BaseStream.Position < r.BaseStream.Length) s.Off = (Piece)r.ReadByte() & Faces.Parts(s.Kind);
+            // 보조판이 생기기 전의 저장은 여기서 끝남
+            if (r.BaseStream.Position < r.BaseStream.Length && r.ReadByte() is var sub && sub <= 2 && Faces.Notice(s.Kind)) s.Sub = sub;
             return s;
         }
     }

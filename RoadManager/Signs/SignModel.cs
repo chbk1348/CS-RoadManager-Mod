@@ -288,6 +288,9 @@ namespace RoadManager.Signs
 
         // ---------------- 판 놓기
 
+        /// <summary>표지와 보조판 사이(m).</summary>
+        internal const float SubGap = 0.02f;
+
         /// <summary>안내판에 달 판들과 자리. 판 폭은 표준 폭과 차로 묶음 폭의 92% 가운데 작은 쪽.</summary>
         internal static Panel[] Arrange(Sign s)
         {
@@ -302,7 +305,14 @@ namespace RoadManager.Signs
             {
                 // 판 아래까지 1.8m, 일본 도로명은 사람 머리 위로
                 var p = Faces.Notice(s.Kind) ? Faces.Notice(s.Text[0]) : Faces.JpStreet(Reading.Shown(s));
-                return new[] { new Panel { Plate = p, Width = p.Meters, Y = (Faces.Notice(s.Kind) ? 1.8f : 2.5f) + Lift(s), Z = -0.065f } };
+                var main = new Panel { Plate = p, Width = p.Meters, Y = (Faces.Notice(s.Kind) ? 1.8f : 2.5f) + Lift(s), Z = -0.065f };
+                // 길이 끊겨 거리를 모르면 적을 것이 없어 안 닮
+                if (s.Sub == 0 || s.Distance <= 0) return new[] { main };
+                // 보조판이 아래 높이를 지키고 표지가 그만큼 올라감
+                var b = Faces.Sub(Faces.Korean(s.Kind), s.Sub == 2, s.DistanceText);
+                var under = new Panel { Plate = b, Width = b.Meters, Y = main.Y, Z = main.Z };
+                main.Y += b.Tall(b.Meters) + SubGap;
+                return new[] { main, under };
             }
             if (Faces.Led(s.Kind)) return Screen(s);
             if (!Faces.Gantry(s.Kind)) return Mast(s, s.Room);
@@ -877,7 +887,7 @@ namespace RoadManager.Signs
             return !rough && shape.V.Count > 65000 ? Frame(s, panels, true, shape) : shape;
         }
 
-        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.Reach(false), s.Reach(true), s.ExitLeft ? 1f : 0f, s.Etc ? 1f : 0f, (int)s.Off };
+        static float[] Shaped(Sign s) => new[] { s.Left ? 1f : 0f, Miles(s), s.Room, s.PostL, s.PostR, s.FootL, s.FootR, s.LaneL, s.LaneR, s.Lanes, s.Distance, s.Blue ? 1f : 0f, (int)s.Kind, s.Reach(false), s.Reach(true), s.ExitLeft ? 1f : 0f, s.Etc ? 1f : 0f, (int)s.Off, s.Sub };
 
         /// <summary>목적지까지 잰 거리들을 한 값으로(하나라도 바뀌면 달라짐).</summary>
         static float Miles(Sign s)
@@ -889,7 +899,7 @@ namespace RoadManager.Signs
 
         public bool Fits(Sign s)
         {
-            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.Reach(false), 0.05f) && Same(14, s.Reach(true), 0.05f) && Same(15, s.ExitLeft ? 1f : 0f) && Same(16, s.Etc ? 1f : 0f) && Same(17, (int)s.Off);
+            return Same(0, s.Left ? 1f : 0f) && Same(1, Miles(s)) && Same(2, s.Room) && Same(3, s.PostL) && Same(4, s.PostR) && Same(5, s.FootL, 0.2f) && Same(6, s.FootR, 0.2f) && Same(7, s.LaneL) && Same(8, s.LaneR) && Same(9, s.Lanes) && Same(10, s.Distance) && Same(11, s.Blue ? 1f : 0f) && Same(12, (int)s.Kind) && Same(13, s.Reach(false), 0.05f) && Same(14, s.Reach(true), 0.05f) && Same(15, s.ExitLeft ? 1f : 0f) && Same(16, s.Etc ? 1f : 0f) && Same(17, (int)s.Off) && Same(18, s.Sub);
         }
 
         bool Same(int i, float v, float slack = 0.01f) => Mathf.Abs(shape[i] - v) <= slack;

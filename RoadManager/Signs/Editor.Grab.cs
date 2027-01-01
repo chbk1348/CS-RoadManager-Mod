@@ -44,6 +44,7 @@ namespace RoadManager.Signs
             if (Adjusting != held || !Input.GetMouseButton(0))
             {
                 if (grip == Grip.Move && !slid && Adjusting == held) Touch(cam, held);
+                else if (grip == Grip.Move && slid && held.Sub != 0) Route.Again(held);
                 grip = Grip.None;
                 return false;
             }
@@ -97,6 +98,7 @@ namespace RoadManager.Signs
             grip = Grip.None;
             held.Turn = wasTurn;
             held.Shift = wasShift;
+            if (held.Sub != 0) Route.Again(held); // 끄는 동안 쟀을 수 있음
             return true;
         }
 
@@ -238,6 +240,7 @@ namespace RoadManager.Signs
             {
                 s.Turn = 0f;
                 s.Shift = Vector3.zero;
+                if (s.Sub != 0) Route.Again(s);
             }
             fy += Ux.BtnH + Gap;
             Small(w, "지도에서 안내판을 끌면 옮겨지고, 둘레의 회전판을 끌면 돌아가요.");

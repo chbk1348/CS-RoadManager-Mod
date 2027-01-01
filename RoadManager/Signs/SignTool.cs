@@ -450,6 +450,7 @@ namespace RoadManager.Signs
             string why = Snap(s, at, id, true);
             if (why != null) return why;
             s.Shift = Editor.Moved(s.At, s.Yaw, at, at.y - s.At.y);
+            if (s.Sub != 0 && s.Goal.Set && s.Shift.z != 0f) Route.Measure(s); // Snap 은 옮기기 전 자리에서 쟀음
             if (Flat(s.Spot, at) > 0.5f || Mathf.Abs(s.Shift.y) > Editor.Tallest) return TooFar;
             s.ShelfL = s.ShelfR = s.FootL = s.FootR = 0f;
             if (Faces.Gantry(s.Kind))
@@ -550,7 +551,7 @@ namespace RoadManager.Signs
             {
                 bool wide = s.Kind == Kind.KrOut;
                 // 작은 표지는 판이 기둥 가운데에 달려, 판 안쪽 끝이 끝선에서 25cm 떨어지게 길 밖으로
-                float half = near.Half, off = near.Edge + (wide ? OutGap : Faces.Small(s.Kind) ? 0.25f + SignModel.Arrange(s)[0].Width * 0.5f : near.Bare ? -Inside : PostGap), clear = half + (wide ? ShelfOut : ShelfGap);
+                float half = near.Half, off = near.Edge + (wide ? OutGap : Faces.Small(s.Kind) ? 0.25f + (Faces.Notice(s.Kind) ? NoticeArt.Find(s.Text[0]).Meters : SignModel.Arrange(s)[0].Width) * 0.5f : near.Bare ? -Inside : PostGap), clear = half + (wide ? ShelfOut : ShelfGap);
                 // 고가에서는 난간에 박히지 않게 다리 바깥으로(길 안쪽에 여유가 있으면 그대로 길 위)
                 if (off > half - 0.6f && off < clear && High(mid, right, side * clear)) off = clear;
                 float post = side * off, lane = (s.LaneR - s.LaneL) / lanes, use = lane * Mathf.Min(2, lanes);
@@ -651,8 +652,8 @@ namespace RoadManager.Signs
             return true;
         }
 
-        /// <summary>판에 적을 앞쪽 거리(갈림목을 정해 둔 것은 Route.Fill 이 잼): 한국 방향 예고 = 교차로까지, 출구 예고(와 거리를 적는 문형) = 나가는 곳까지, 나머지 = 0.</summary>
-        internal static int Ahead(Sign s, ushort seg, Vector3 from, bool toEnd) => s.Goal.Set ? s.Distance : s.Kind == Kind.KrGuide ? ToJunction(seg, from, toEnd, false) : Faces.Exit(s.Kind) || s.Ahead ? ToJunction(seg, from, toEnd, true) : 0;
+        /// <summary>판에 적을 앞쪽 거리(갈림목을 정해 둔 것은 Route.Fill 이 잼): 한국 방향 예고 = 교차로까지, 출구 예고(와 거리를 적는 문형) = 나가는 곳까지, 보조판 = 손으로 정한 값 그대로, 나머지 = 0.</summary>
+        internal static int Ahead(Sign s, ushort seg, Vector3 from, bool toEnd) => s.Goal.Set || Faces.Notice(s.Kind) ? s.Distance : s.Kind == Kind.KrGuide ? ToJunction(seg, from, toEnd, false) : Faces.Exit(s.Kind) || s.Ahead ? ToJunction(seg, from, toEnd, true) : 0;
 
         /// <summary>차가 가는 쪽으로 길을 따라 첫 교차로까지(m). exit = 길이 갈라지는 곳까지(합쳐지기만 하는 곳은 지나침). 막다른 길이나 5km 안에 없으면 0.</summary>
         static int ToJunction(ushort seg, Vector3 from, bool toEnd, bool exit)
@@ -709,9 +710,12 @@ namespace RoadManager.Signs
             if (Editor.OnSet) Editor.SetOverlay(cam);
             if (Editor.OnFlow) Editor.FlowOverlay(cam);
             if (Editor.OnPlaces) Editor.PlaceOverlay(cam);
-            if ((Draft ?? Editor.Picked) is { To: { Length: > 0 } } far && (Draft == null || Placed)) Editor.Stroke(cam, Route.Shown(far));
-            foreach (var t in (Draft ?? Editor.Picked)?.To ?? none)
-                if (t.Set) Marks.Disc(cam, Pal.MapArea, t.At, Marks.Tier.M);
+            if ((Draft ?? Editor.Picked) is { } far && Route.Ends(far) is { Length: > 0 } ends)
+            {
+                if (Draft == null || Placed) Editor.Stroke(cam, Route.Shown(far));
+                foreach (var t in ends)
+                    if (t.Set) Marks.Disc(cam, Pal.MapArea, t.At, Marks.Tier.M);
+            }
             if (Row >= 0 && spotted) Marks.Ring(cam, Pal.MapArea, spot, Marks.Tier.L);
             if (Draft == null || Hover != null)
             {
@@ -729,8 +733,6 @@ namespace RoadManager.Signs
             }
             Feet(cam, Draft, c);
         }
-
-        static readonly Dest[] none = new Dest[0];
 
         static void Feet(RenderManager.CameraInfo cam, Sign s, Color c)
         {
