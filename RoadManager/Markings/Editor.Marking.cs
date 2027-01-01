@@ -17,6 +17,9 @@ namespace RoadManager.Signs
         static ushort markHover;
         static int markHoverArm = -1;
         static List<Arm> markArms = new();
+        static Marking[] countedMarks;
+        static float countedAt;
+        static string activeMarks, lostMarks;
 
         internal static bool OnMarking => Open && pane == Pane.Marking;
 
@@ -26,6 +29,7 @@ namespace RoadManager.Signs
             markHover = 0;
             markHoverArm = -1;
             markArms.Clear();
+            countedMarks = null;
         }
 
         internal static void AimMarking(Vector3 hit, bool click)
@@ -43,20 +47,19 @@ namespace RoadManager.Signs
                 SelectMarking(existing);
                 return;
             }
-            var nd = Singleton<NetManager>.instance.m_nodes.m_buffer[markHover];
-            var made = new Marking
-            {
-                Node = markHover,
-                At = nd.m_position,
-                Crosswalk = markDraft.Crosswalk,
-                StopLine = markDraft.StopLine,
-                Japan = japan,
-                ArmMask = 0xFF,
-            };
-            MarkingSave.All = new List<Marking>(MarkingSave.All) { made }.ToArray();
+            var made = NewMarking(markHover);
+            AddMarkings([made], "교차로에 노면 표시를 추가했어요");
             SelectMarking(made);
-            Toast.Show("교차로에 노면 표시를 추가했어요", ToastKind.Success, "되돌리기", null, () => TakeMarking(made));
         }
+
+        static Marking NewMarking(ushort node) => new()
+        {
+            Node = node,
+            At = Singleton<NetManager>.instance.m_nodes.m_buffer[node].m_position,
+            Crosswalk = markDraft.Crosswalk,
+            StopLine = markDraft.StopLine,
+            Japan = japan,
+        };
 
         static void SelectMarking(Marking m)
         {
@@ -72,72 +75,63 @@ namespace RoadManager.Signs
             return true;
         }
 
-        static int TakeMarking(Marking m)
+        static void ApplyMarkings(Marking[] remove, Marking[] add)
         {
-            var all = new List<Marking>(MarkingSave.All);
-            int at = all.IndexOf(m);
-            all.Remove(m);
-            MarkingSave.All = all.ToArray();
-            Paint.Free(m);
-            if (markPick == m) SelectMarking(null);
-            return at;
+            MarkingSave.All = MarkingSave.Merge(MarkingSave.All, remove, add);
+            foreach (var m in remove)
+            {
+                Paint.Free(m);
+                if (markPick == m) SelectMarking(null);
+            }
         }
 
-        static void RemoveMarking(Marking m)
+        static void AddMarkings(Marking[] added, string message)
         {
-            int at = TakeMarking(m);
-            Toast.Show("교차로 노면 표시를 지웠어요", ToastKind.Info, "되돌리기", null, () =>
-            {
-                var back = new List<Marking>(MarkingSave.All);
-                back.Insert(Mathf.Clamp(at, 0, back.Count), m);
-                MarkingSave.All = back.ToArray();
-            });
+            var replaced = MarkingSave.Replaced(MarkingSave.All, added);
+            ApplyMarkings(replaced, added);
+            Toast.Show(message, ToastKind.Success, "되돌리기", null, () => ApplyMarkings(added, replaced));
+        }
+
+        static void RemoveMarkings(Marking[] removed, string message)
+        {
+            if (removed.Length == 0) return;
+            ApplyMarkings(removed, []);
+            Toast.Show(message, ToastKind.Info, "되돌리기", null, () => ApplyMarkings([], removed));
         }
 
         static void MarkAllJunctions()
         {
-            var before = MarkingSave.All;
             var have = new HashSet<ushort>();
-            foreach (var m in before) have.Add(m.Node);
-            var list = new List<Marking>(before);
-            var nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
-            int added = 0;
+            foreach (var m in MarkingSave.All)
+                if (Paint.Alive(m)) have.Add(m.Node);
+            var added = new List<Marking>();
             foreach (ushort n in Paint.AllCandidates())
-            {
-                if (!have.Add(n)) continue;
-                list.Add(new Marking
-                {
-                    Node = n,
-                    At = nodes[n].m_position,
-                    Crosswalk = markDraft.Crosswalk,
-                    StopLine = markDraft.StopLine,
-                    Japan = japan,
-                    ArmMask = 0xFF,
-                });
-                added++;
-            }
-            if (added == 0)
+                if (have.Add(n)) added.Add(NewMarking(n));
+            if (added.Count == 0)
             {
                 Toast.Show("새로 추가할 교차로가 없어요", ToastKind.Info);
                 return;
             }
-            MarkingSave.All = list.ToArray();
-            Toast.Show($"교차로 {added}곳에 자동 마킹했어요", ToastKind.Success, "되돌리기", null, () =>
-            {
-                for (int i = before.Length; i < list.Count; i++) Paint.Free(list[i]);
-                MarkingSave.All = before;
-                if (markPick != null && MarkingSave.Find(markPick.Node) == null) SelectMarking(null);
-            });
+            AddMarkings(added.ToArray(), $"교차로 {added.Count}곳에 자동 마킹했어요");
         }
 
-        static void ClearAllMarkings()
+        static void CountMarkings()
         {
-            var before = MarkingSave.All;
-            if (before.Length == 0) return;
-            foreach (var m in before) Paint.Free(m);
-            MarkingSave.All = new Marking[0];
-            SelectMarking(null);
-            Toast.Show($"노면 표시 {before.Length}곳을 모두 지웠어요", ToastKind.Info, "되돌리기", null, () => MarkingSave.All = before);
+            countedMarks = MarkingSave.All;
+            countedAt = Time.realtimeSinceStartup;
+            int lost = 0;
+            foreach (var m in countedMarks)
+                if (!Paint.Alive(m)) lost++;
+            activeMarks = (countedMarks.Length - lost) + "곳";
+            lostMarks = lost > 0 ? lost + "곳" : null;
+        }
+
+        static void CleanMarkings()
+        {
+            var lost = new List<Marking>();
+            foreach (var m in MarkingSave.All)
+                if (!Paint.Alive(m)) lost.Add(m);
+            RemoveMarkings(lost.ToArray(), $"교차로가 사라진 노면 표시 {lost.Count}곳을 정리했어요");
         }
 
         // ---------------- 지도
@@ -211,16 +205,25 @@ namespace RoadManager.Signs
                     }
                     Line(w);
                 }
-                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "이 교차로 지우기", Tone.Danger, default, default, IcDel)) RemoveMarking(m);
+                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "이 교차로 지우기", Tone.Danger, default, default, IcDel))
+                    RemoveMarkings([m], "교차로 노면 표시를 지웠어요");
                 fy += Ux.BtnH;
                 return;
             }
-            Measured(w, "적용된 교차로", MarkingSave.All.Length + "곳");
+            if (countedMarks != MarkingSave.All || Time.realtimeSinceStartup - countedAt >= 1f) CountMarkings();
+            Measured(w, "적용된 교차로", activeMarks);
+            if (lostMarks != null)
+            {
+                Measured(w, "교차로가 사라진 노면 표시", lostMarks);
+                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "사라진 교차로 표시 정리", Tone.Danger, default, default, IcDel)) CleanMarkings();
+                fy += Ux.BtnH + Ux.Step8;
+            }
             if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "모든 교차로 자동 마킹", Tone.Primary, default, default)) MarkAllJunctions();
             fy += Ux.BtnH + Ux.Step8;
             if (MarkingSave.All.Length > 0)
             {
-                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "모두 지우기", Tone.Danger, default, default, IcDel)) ClearAllMarkings();
+                if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "모두 지우기", Tone.Danger, default, default, IcDel))
+                    RemoveMarkings(MarkingSave.All, $"노면 표시 {MarkingSave.All.Length}곳을 모두 지웠어요");
                 fy += Ux.BtnH + Ux.Step8;
             }
             Small(w, "보도가 있는 3갈래 이상 일반 도로 교차로에 자동 적용해요. 이미 마킹된 교차로를 누르면 진입로별로 켜고 끌 수 있어요.");

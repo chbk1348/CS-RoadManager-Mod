@@ -124,12 +124,15 @@ namespace RoadManager.Roads
         {
             var names = new Dictionary<ushort, string> { { 1, "" }, { 2, "옛길" }, { 3, "" } };
             var kept = new Dictionary<ushort, Names.Was>();
+            var made = new Dictionary<ushort, uint>();
+            var index = new Dictionary<ushort, uint>();
             bool off = false;
             int Go(params ushort[] on)
             {
                 var want = new Dictionary<ushort, string>();
                 foreach (ushort id in on) want[id] = "국도 3호선";
-                return Names.Apply(kept, want, off, id => names.TryGetValue(id, out string n) ? n : null, (id, n) => names[id] = n, id => new List<ushort> { (ushort)(id - 1), (ushort)(id + 1) });
+                return Names.Apply(kept, want, off, id => names.TryGetValue(id, out string n) ? n : null, (id, n) => names[id] = n, id => new List<ushort> { (ushort)(id - 1), (ushort)(id + 1) },
+                    made, id => index.TryGetValue(id, out uint at) ? at : id, all => new List<ushort>(names.Keys).FindAll(id => all.Contains(names[id])));
             }
             if (Go(1, 2, 3, 4) != 3 || names[2] != "국도 3호선" || kept.ContainsKey(4)) return "도로 이름 붙이기";
             if (Go(1, 2, 3) != 0) return "이미 붙인 이름을 또 바꿈";
@@ -153,7 +156,33 @@ namespace RoadManager.Roads
             off = true;
             Go(1, 5, 6, 9, 4);
             if (names[1] != "" || names[4] != "옛길" || names[5] != "옛길" || names[6] != "옛길" || names[9] != "" || kept.Count != 0) return "쪼갠 길의 원래 이름 " + names[5] + " / " + names[9];
-            return Go(1, 5, 6, 9, 4) == 0 && kept.Count == 0 ? null : "되돌려 둔 채로 또 바꿈";
+            if (Go(1, 5, 6, 9, 4) != 0 || kept.Count != 0) return "되돌려 둔 채로 또 바꿈";
+            // 20 을 반대 방향으로 뒤집어 노선에서 빠지고(25) 22 의 번호는 21 을 업그레이드한 것이 다시 씀: 저마다 원래 이름으로, 손으로 지은 30 은 그대로
+            foreach (bool back in new[] { false, true })
+            {
+                off = false;
+                names.Clear();
+                index.Clear();
+                kept.Clear();
+                made.Clear();
+                names[20] = "가길";
+                names[21] = "나길";
+                names[22] = "";
+                names[30] = "국도 3호선";
+                Go(20, 21, 22);
+                names.Remove(20);
+                names.Remove(21);
+                names[25] = names[22] = names[26] = "국도 3호선";
+                index[25] = 20;
+                index[22] = 21;
+                index[26] = 22;
+                off = back;
+                Go(22, 26);
+                if (names[25] != "가길" || names[30] != "국도 3호선") return "뒤집힌 길의 이름 " + names[25] + " / " + names[30];
+                Go();
+                if (names[22] != "나길" || names[26] != "" || kept.Count != 0) return "번호를 다시 쓴 길의 이름 " + names[22] + " / " + names[26];
+            }
+            return null;
         }
 
         /// <summary>

@@ -154,6 +154,20 @@ namespace RoadManager.Signs
             Distance = 0;
         }
 
+        /// <summary>자동 채우기가 바꾼 것을 채우기 전(was)으로. 채운 글(filled)을 그 뒤에 고쳤으면 그대로 두고 false.</summary>
+        public bool Unfill(Sign was, string[] filled)
+        {
+            if (string.Join("\n", Text) != string.Join("\n", filled)) return false;
+            Text = was.Text;
+            Link = was.Link;
+            To = was.To;
+            Goal = was.Goal;
+            Place = was.Place;
+            Auto = was.Auto;
+            Distance = was.Distance;
+            return true;
+        }
+
         public string DistanceText => Far(Distance);
 
         public static string Far(int m) => m <= 0 ? "" : m < 1000 ? m + "m" : (m / 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "km";

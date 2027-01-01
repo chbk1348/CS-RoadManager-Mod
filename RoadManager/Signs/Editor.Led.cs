@@ -49,7 +49,7 @@ namespace RoadManager.Signs
             if (Draw.Repaint) Draw.Text(strip, TopicNames[3], Ux.FontBody, Pal.InkTxt, true);
             for (int i = 0; i < 2; i++)
             {
-                string was = s.Text[i], text = Textfield.In(new Rect(strip.x + label + (half + Gap) * i, strip.y, half, strip.height), was, Faces.Korean(s.Kind) ? 14 : Faces.Gantry(s.Kind) ? 14 : 7, i == 0 ? "첫 줄" : "둘째 줄", name: "rmLed" + i, font: Ux.FontBody);
+                string was = s.Text[i], text = Textfield.In(new Rect(strip.x + label + (half + Gap) * i, strip.y, half, strip.height), was, Leds.Limit(s.Kind, was), i == 0 ? "첫 줄" : "둘째 줄", name: "rmLed" + i, font: Ux.FontBody);
                 if (text == was) continue;
                 s.Text[i] = Clean(text);
                 Leds.Look(s);
@@ -73,6 +73,7 @@ namespace RoadManager.Signs
                 s.Show ^= (byte)(1 << i);
                 Leds.Look(s);
             }
+            if (Leds.Cut(s)) Small(w, "문구가 길어 뒤가 안 보여요. 적은 글은 그대로 남아 있어요.");
         }
 
         /// <summary>화면 그림을 폭에 맞춰. tall = 차지한 높이.</summary>

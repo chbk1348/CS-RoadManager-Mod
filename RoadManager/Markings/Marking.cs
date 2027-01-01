@@ -93,8 +93,35 @@ namespace RoadManager.Markings
         internal static Marking Find(ushort node)
         {
             foreach (var m in All)
-                if (m.Node == node) return m;
+                if (m.Node == node && Paint.Alive(m)) return m;
             return null;
+        }
+
+        internal static Marking[] Replaced(Marking[] all, Marking[] added)
+        {
+            var nodes = new HashSet<ushort>();
+            foreach (var m in added) nodes.Add(m.Node);
+            var replaced = new List<Marking>();
+            foreach (var m in all)
+                if (nodes.Contains(m.Node)) replaced.Add(m);
+            return replaced.ToArray();
+        }
+
+        // 같은 번호에 나중에 그린 마킹을 보호하려고 삭제는 참조로, 복원은 번호로 판정.
+        internal static Marking[] Merge(Marking[] all, Marking[] remove, Marking[] add)
+        {
+            var drop = new HashSet<Marking>(remove);
+            var nodes = new HashSet<ushort>();
+            var result = new List<Marking>(all.Length + add.Length);
+            foreach (var m in all)
+            {
+                if (drop.Contains(m)) continue;
+                result.Add(m);
+                nodes.Add(m.Node);
+            }
+            foreach (var m in add)
+                if (nodes.Add(m.Node)) result.Add(m);
+            return result.ToArray();
         }
 
         public override void OnLoadData()

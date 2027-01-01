@@ -56,6 +56,21 @@ namespace RoadManager.Signs
             if (stand.Text.Length != Faces.Defs(Kind.KrTwin).Length || stand.Link.Length != stand.Text.Length || stand.Ahead || !string.Join("|", stand.Text).StartsWith(was)) return "기둥 바꾸기";
             for (int i = 0; i < Faces.Defs(Kind.KrGantry).Length; i++)
                 if (Faces.Defs(Kind.KrGantry)[i].Type != Faces.Defs(Kind.KrTwin)[i].Type) return "기둥 양쪽의 칸 " + i;
+            // 모두 자동 채우기 되돌리기: 글은 채우기 전으로, 그 사이 바꾼 모양은 그대로 · 글을 고쳤으면 두기
+            Sign blank = Sign.New(Kind.KrGuide), taken = blank.Copy();
+            taken.Text[0] = "새솔";
+            var filled = (string[])taken.Text.Clone();
+            taken.Blue = true;
+            if (!taken.Unfill(blank, filled) || taken.Text[0] != "" || !taken.Blue) return "자동 채우기 되돌리기";
+            taken = blank.Copy();
+            taken.Text[0] = "손으로";
+            if (taken.Unfill(blank, filled) || taken.Text[0] != "손으로") return "고친 글을 되돌림";
+            // 문형에서 길게 적은 일본 전광판 문구를 기둥으로 옮겨도 글 칸이 자르지 않음
+            var led = Sign.New(Kind.JpLedGantry);
+            led.Text[0] = "この先工事中速度落とせ注意";
+            if (Leds.Cut(led) || Leds.Limit(led.Kind, "") != 14) return "문형 전광판 문구";
+            led.Kind = Kind.JpLedPost;
+            if (!Leds.Cut(led) || Leds.Limit(led.Kind, led.Text[0]) != led.Text[0].Length || Leds.Limit(led.Kind, "") != 7) return "기둥 전광판 문구";
             string read = Reading.SelfCheck();
             if (read != null) return "이름 바꾸기: " + read;
             for (var k = Kind.KrGuide; k <= Faces.Last; k++)

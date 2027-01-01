@@ -113,7 +113,7 @@ namespace RoadManager.Markings
             return res;
         }
 
-        /// <summary>마우스 자리 근처의 가장 가까운 적격 교차로(또는 이미 마킹된 교차로). 없으면 0.</summary>
+        /// <summary>마우스 자리 근처의 가장 가까운 적격 교차로. 없으면 0.</summary>
         internal static ushort NearestNode(Vector3 p, float reach = 28f)
         {
             var net = Singleton<NetManager>.instance;
@@ -131,7 +131,7 @@ namespace RoadManager.Markings
                     var np = nodes[n].m_position;
                     float d = SignTool.Flat(np, p);
                     if (d >= min || Mathf.Abs(np.y - p.y) > 10f) continue;
-                    if (!Candidate(n) && MarkingSave.Find(n) == null) continue;
+                    if (!Candidate(n)) continue;
                     min = d;
                     best = n;
                 }
@@ -221,7 +221,7 @@ namespace RoadManager.Markings
             return h;
         }
 
-        static bool Alive(Marking m)
+        internal static bool Alive(Marking m)
         {
             var nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
             if (m.Node == 0 || m.Node >= nodes.Length) return false;
@@ -230,7 +230,7 @@ namespace RoadManager.Markings
             return SignTool.Flat(nd.m_position, m.At) < 6f && Candidate(m.Node);
         }
 
-        static Mesh Build(Marking m)
+        static void Build(Marking m)
         {
             var net = Singleton<NetManager>.instance;
             ref var nd = ref net.m_nodes.m_buffer[m.Node];
@@ -363,8 +363,9 @@ namespace RoadManager.Markings
                 }
             }
 
-            if (tris.Count == 0) return null;
-            var mesh = new Mesh { name = "노면 표시" };
+            if (tris.Count == 0) return;
+            var mesh = m.Mesh = new Mesh();
+            mesh.name = "노면 표시";
             mesh.SetVertices(verts);
             mesh.SetNormals(norms);
             mesh.SetUVs(0, uvs);
@@ -372,7 +373,6 @@ namespace RoadManager.Markings
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
             mesh.UploadMeshData(true);
-            return mesh;
         }
 
         /// <summary>항상 위(+Y)를 보도록 감기 방향을 맞춰 사각형 1개를 추가.</summary>
@@ -426,59 +426,49 @@ namespace RoadManager.Markings
             try
             {
                 Load();
-                int left = PerFrame;
-                bool prune = false;
-                for (int i = 0; i < all.Length; i++)
+            }
+            catch (Exception e)
+            {
+                failed = true;
+                CSModernLog.Exception(e, "노면 표시 재질 읽기 · 이 도시에서는 그리지 않음(저장은 그대로)");
+                return;
+            }
+
+            int left = PerFrame;
+            foreach (var m in all)
+            {
+                float d = (m.At - eye).magnitude;
+                if (d > DrawAt && m.Mesh == null) continue;
+                ulong sig = 0;
+                try
                 {
-                    var m = all[i];
-                    float d = (m.At - eye).magnitude;
-                    if (d > DrawAt)
+                    if (d > DropAt || !Alive(m))
                     {
-                        if (d > DropAt && m.Mesh != null) Free(m);
+                        if (m.Mesh != null) Free(m);
                         continue;
                     }
-                    if (!Alive(m))
+                    if (d > DrawAt) continue;
+                    sig = Signature(m);
+                    if ((!m.Built || m.Sig != sig) && left > 0)
                     {
-                        Free(m);
-                        prune = true;
-                        continue;
-                    }
-                    ulong sig = Signature(m);
-                    if (!m.Built || m.Sig != sig)
-                    {
-                        if (left <= 0)
-                        {
-                            if (m.Mesh != null) Graphics.DrawMesh(m.Mesh, Matrix4x4.TRS(m.At, Quaternion.identity, Vector3.one), skin, layer, null, 0, block, false, true);
-                            continue;
-                        }
                         left--;
                         Free(m);
-                        m.Mesh = Build(m);
+                        Build(m);
                         m.Sig = sig;
                         m.Built = true;
                     }
                     if (m.Mesh != null) Graphics.DrawMesh(m.Mesh, Matrix4x4.TRS(m.At, Quaternion.identity, Vector3.one), skin, layer, null, 0, block, false, true);
                 }
-                if (prune) Prune();
+                catch (Exception e)
+                {
+                    // 실패한 지문도 기억해 도로가 바뀌거나 편집할 때까지 재시도하지 않음.
+                    if (m.Built && m.Sig == sig && m.Mesh == null) continue;
+                    Free(m);
+                    m.Sig = sig;
+                    m.Built = true;
+                    CSModernLog.Exception(e, $"교차로 {m.Node} 노면 표시 그리기");
+                }
             }
-            catch (Exception e)
-            {
-                failed = true;
-                CSModernLog.Exception(e, "노면 표시 그리기 · 이 도시에서는 그리지 않음(저장은 그대로)");
-            }
-        }
-
-        /// <summary>사라진 교차로의 마킹 정리.</summary>
-        internal static void Prune()
-        {
-            var all = MarkingSave.All;
-            var keep = new List<Marking>(all.Length);
-            foreach (var m in all)
-            {
-                if (Alive(m)) keep.Add(m);
-                else Free(m);
-            }
-            if (keep.Count != all.Length) MarkingSave.All = keep.ToArray();
         }
 
         internal static void Free(Marking m)

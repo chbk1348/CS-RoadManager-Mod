@@ -515,6 +515,14 @@ namespace RoadManager.Signs
                 if (Draw.Repaint) Draw.TextFit(new Rect(Pad, fy, w, Ux.LineBody), l.Label, Ux.FontBody, Pal.InkTxt, true);
                 fy += Ux.LineBody + Gap;
                 Measured(w, "도로 이름", Names.Off ? "되돌려 둠" : l.Shown.Length + "구간을 바꿈");
+                int left = Names.Left(l);
+                if (left > 0)
+                {
+                    Measured(w, "노선 밖의 같은 이름", left + "구간");
+                    if (Button.Paint(new Rect(Pad, fy, w, Ux.BtnH), "노선 밖의 이름 지우기", Tone.Neutral, default, default, tip: "노선이 지나지 않는 길에서 이 이름을 지워요. 직접 지은 같은 이름도 지워져요"))
+                        Toast.Show($"{left}구간의 이름을 지웠어요", ToastKind.Info, "되돌리기", null, Names.Wipe(l));
+                    fy += Ux.BtnH + Gap;
+                }
                 Measured(w, "연결된 안내판", Links.Count(l) + "개");
                 if (SwitchRow(w, "1km마다 거리 표지", l.Posts))
                 {

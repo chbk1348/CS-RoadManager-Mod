@@ -17,6 +17,10 @@ namespace RoadManager.Roads
         internal static readonly Dictionary<ushort, Was> Kept = new();
         /// <summary>Kept 의 사본(메인 스레드가 읽음). 통째로 갈아 끼움.</summary>
         static Dictionary<ushort, Was> seen = new();
+        /// <summary>Kept 구간마다 지은 차례(m_buildIndex). 업그레이드하거나 쪼개면 번호는 바뀌어도 이것은 물려받음. 시뮬레이션 스레드 것, 저장 안 함.</summary>
+        static readonly Dictionary<ushort, uint> built = new();
+        /// <summary>노선에 들지 않는데 이름이 노선 이름과 같은 구간(이름 → 구간들). 통째로 갈아 끼움.</summary>
+        static volatile Dictionary<string, List<ushort>> outside = new();
         /// <summary>이 도시에서는 이름을 되돌려 둠(모드를 빼기 전에).</summary>
         internal static bool Off;
 
@@ -24,6 +28,8 @@ namespace RoadManager.Roads
         {
             Kept.Clear();
             seen = new Dictionary<ushort, Was>();
+            built.Clear();
+            outside = new Dictionary<string, List<ushort>>();
             Off = false;
         }
 
@@ -44,8 +50,9 @@ namespace RoadManager.Roads
             {
                 try
                 {
-                    int n = Apply(Kept, want, off, Get, Set, Beside);
+                    int n = Apply(Kept, want, off, Get, Set, Beside, built, Built, Named);
                     Publish();
+                    Outside(want, off);
                     if (n > 0) CSModernLog.Info($"도로 이름 {n}곳을 노선에 맞춤");
                 }
                 catch (Exception e)
@@ -91,16 +98,97 @@ namespace RoadManager.Roads
             return all;
         }
 
+        static uint Built(ushort id) => Singleton<NetManager>.instance.m_segments.m_buffer[id].m_buildIndex;
+
+        /// <summary>직접 지은 이름이 이 가운데 하나인 구간들. 모든 구간을 훑으므로 노선을 맞출 때만 부름.</summary>
+        static List<ushort> Named(HashSet<string> names)
+        {
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            var all = new List<ushort>();
+            for (int i = 1; i < b.Length; i++)
+                if ((b[i].m_flags & NetSegment.Flags.CustomName) != 0 && Get((ushort)i) is { } name && names.Contains(name)) all.Add((ushort)i);
+            return all;
+        }
+
+        static void Outside(Dictionary<ushort, string> want, bool off)
+        {
+            var all = new Dictionary<string, List<ushort>>();
+            if (!off && want.Count > 0)
+                foreach (ushort id in Named(new HashSet<string>(want.Values)))
+                {
+                    if (want.ContainsKey(id)) continue;
+                    string name = Get(id);
+                    if (!all.TryGetValue(name, out var list)) all[name] = list = new List<ushort>();
+                    list.Add(id);
+                }
+            outside = all;
+        }
+
+        /// <summary>노선 밖에서 이 노선과 이름이 같은 구간 수. 예전에 남은 이름인지 손으로 지은 이름인지 가릴 수 없어 지울지는 사용자가 정함.</summary>
+        internal static int Left(Line l) => outside.TryGetValue(l.Label, out var ids) ? ids.Count : 0;
+
+        /// <summary>노선 밖의 같은 이름을 지워 게임이 지은 이름으로. 돌려주는 것 = 되돌리기.</summary>
+        internal static Action Wipe(Line l)
+        {
+            string label = l.Label;
+            if (!outside.TryGetValue(label, out var ids)) ids = new List<ushort>(); // 그 사이 도로가 바뀌어 다시 셈
+            void Show(List<ushort> now) => outside = new Dictionary<string, List<ushort>>(outside) { [label] = now };
+            Show(new List<ushort>());
+            var wiped = new Dictionary<ushort, uint>();
+            var sim = Singleton<SimulationManager>.instance;
+            sim.AddAction(() =>
+            {
+                foreach (ushort id in ids)
+                {
+                    if (Kept.ContainsKey(id) || Get(id) != label) continue;
+                    wiped[id] = Built(id);
+                    Set(id, "");
+                }
+            });
+            return () =>
+            {
+                Show(ids);
+                sim.AddAction(() =>
+                {
+                    foreach (var w in wiped)
+                        if (Get(w.Key) == "" && Built(w.Key) == w.Value) Set(w.Key, label);
+                });
+            };
+        }
+
         static void Set(ushort id, string name) => Singleton<NetManager>.instance.SetSegmentNameImpl(id, name);
 
-        /// <summary>바꾼 수를 돌려줌. off = 새로 붙이지 않고 모두 되돌림. beside = 맞닿은 구간들.</summary>
-        internal static int Apply(Dictionary<ushort, Was> kept, Dictionary<ushort, string> want, bool off, Func<ushort, string> get, Action<ushort, string> set, Func<ushort, List<ushort>> beside)
+        /// <summary>바꾼 수를 돌려줌. off = 새로 붙이지 않고 모두 되돌림. beside = 맞닿은 구간들. made = kept 구간마다 적어 둔 지은 차례, index = 지금의 지은 차례, named = 이 이름들을 단 구간들.</summary>
+        internal static int Apply(Dictionary<ushort, Was> kept, Dictionary<ushort, string> want, bool off, Func<ushort, string> get, Action<ushort, string> set, Func<ushort, List<ushort>> beside,
+            Dictionary<ushort, uint> made, Func<ushort, uint> index, Func<HashSet<string>, List<ushort>> named)
         {
             int n = 0;
             // 업그레이드하거나 쪼갠 구간은 번호가 바뀌고 우리가 붙인 이름만 물려받음. 없어진 구간의 원래 이름을 이어 줌
             var lost = new List<Was>();
+            // 지은 차례로 짝지은 것. 번호를 다른 구간이 다시 쓰는 것도 여기서 드러남
+            var gone = new Dictionary<uint, Was>();
+            var reused = new HashSet<ushort>();
+            var ours = new HashSet<string>();
             foreach (var k in kept)
-                if (get(k.Key) != k.Value.Now) lost.Add(k.Value);
+            {
+                string now = get(k.Key);
+                bool known = made.TryGetValue(k.Key, out uint old), other = known && now != null && index(k.Key) != old;
+                if (now == k.Value.Now && !other) continue;
+                lost.Add(k.Value);
+                if (other) reused.Add(k.Key);
+                if (!known || now != null && !other) continue; // 이름만 손으로 고친 것은 없어진 것이 아님
+                gone[old] = k.Value;
+                if (k.Value.Now.Length > 0 && k.Value.Old != k.Value.Now) ours.Add(k.Value.Now);
+            }
+            foreach (ushort id in reused) kept.Remove(id);
+            // 방향을 뒤집어 노선에서 빠진 구간도 우리 이름을 물려받음: 지은 차례가 같은 것을 원래 이름으로
+            if (ours.Count > 0)
+                foreach (ushort id in named(ours))
+                {
+                    if (want.ContainsKey(id) || kept.ContainsKey(id) || !gone.TryGetValue(index(id), out var g) || get(id) != g.Now) continue;
+                    set(id, g.Old);
+                    n++;
+                }
             var names = new Dictionary<ushort, string>(want.Count);
             foreach (var w in want)
             {
@@ -110,8 +198,7 @@ namespace RoadManager.Roads
                     kept.Remove(w.Key);
                     continue;
                 }
-                bool ours = kept.TryGetValue(w.Key, out var was) && was.Now == now;
-                if (!ours) was.Old = Before(now, w.Key, lost, kept, beside);
+                if (!kept.TryGetValue(w.Key, out var was) || was.Now != now) was.Old = gone.TryGetValue(index(w.Key), out var g) && g.Now == now ? g.Old : Before(now, w.Key, lost, kept, beside);
                 was.Now = off ? now : w.Value;
                 names[w.Key] = now;
                 kept[w.Key] = was;
@@ -127,6 +214,8 @@ namespace RoadManager.Roads
                 }
                 kept.Remove(id);
             }
+            made.Clear();
+            foreach (ushort id in kept.Keys) made[id] = index(id);
             if (off) return n;
             foreach (var w in names)
             {

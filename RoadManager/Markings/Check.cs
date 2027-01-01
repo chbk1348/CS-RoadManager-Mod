@@ -45,6 +45,28 @@ namespace RoadManager.Markings
             var broken = new List<byte[]>();
             var back = MarkingSave.Unpack(MarkingSave.Pack(new[] { m }, raw), broken);
             if (back.Length != 1 || broken.Count != 1 || back[0].Node != 40000 || back[0].StopLine || !back[0].Japan || back[0].ArmMask != 0b10101 || (back[0].At - m.At).sqrMagnitude > 1e-5f) return "노면 표시 저장 왕복";
+
+            var old = new Marking { Node = 1, ArmMask = 5 };
+            var made = new Marking { Node = 1 };
+            var other = new Marking { Node = 2 };
+            var later = new Marking { Node = 3 };
+            var again = new Marking { Node = 2 };
+            Marking[] before = [old, m], added = [made, other];
+            var replaced = MarkingSave.Replaced(before, added);
+            var marked = MarkingSave.Merge(before, replaced, added);
+            if (marked.Length != 3 || marked[0] != m || marked[1] != made || marked[2] != other || before[0] != old) return "기존 마킹 교체";
+
+            // 자동 마킹 뒤 삭제 · 추가 · 같은 번호에 다시 그린 결과는 모두 유지.
+            var changed = MarkingSave.Merge(marked, [m, other], [later, again]);
+            var undone = MarkingSave.Merge(changed, added, replaced);
+            if (undone.Length != 3 || undone[0] != later || undone[1] != again || undone[2] != old || old.ArmMask != 5) return "자동 마킹 되돌리기";
+            var redrawn = new Marking { Node = old.Node };
+            var kept = MarkingSave.Merge([redrawn, other], added, replaced);
+            if (kept.Length != 1 || kept[0] != redrawn) return "교체 뒤 다시 그린 마킹 보호";
+            var restored = MarkingSave.Merge([later, made], [], before);
+            if (restored.Length != 3 || restored[0] != later || restored[1] != made || restored[2] != m) return "모두 지우기 되돌리기";
+            var single = MarkingSave.Merge([made], [], [old]);
+            if (single.Length != 1 || single[0] != made) return "교차로 지우기 되돌리기 중복";
             return null;
         }
     }

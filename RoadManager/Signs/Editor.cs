@@ -152,7 +152,7 @@ namespace RoadManager.Signs
             LeavePlaces();
             LeaveMarking();
             if (p == Pane.Fixture) Walls.Prune();
-            if (p == Pane.Marking) Paint.Prune();
+            if (p == Pane.Marking) CountMarkings();
             if (p != Pane.List) Picked = null;
             tool.Placed = false;
             tool.Row = -1;
@@ -485,6 +485,7 @@ namespace RoadManager.Signs
         {
             var was = SignSave.All;
             var all = (Sign[])was.Clone();
+            var filled = new string[all.Length][];
             int n = 0;
             for (int i = 0; i < all.Length; i++)
             {
@@ -494,11 +495,27 @@ namespace RoadManager.Signs
                 else if (made.Auto == all[i].Auto) continue;
                 World.Free(all[i]);
                 all[i] = made;
+                filled[i] = (string[])made.Text.Clone();
                 Route.Again(made);
             }
             SignSave.All = all;
             listFrom = null;
-            Toast.Show(n > 0 ? $"안내판 {n}개를 채웠어요" : Nothing, n > 0 ? ToastKind.Success : ToastKind.Info);
+            if (n == 0)
+            {
+                Toast.Show(Nothing, ToastKind.Info);
+                return;
+            }
+            Toast.Show($"안내판 {n}개를 채웠어요", ToastKind.Success, "되돌리기", null, () =>
+            {
+                // 그 사이 지우거나 글을 고친 것은 그대로 둠
+                for (int i = 0; i < all.Length; i++)
+                {
+                    if (filled[i] == null || Array.IndexOf(SignSave.All, all[i]) < 0 || !all[i].Unfill(was[i], filled[i])) continue;
+                    World.Free(all[i]);
+                    Route.Again(all[i]);
+                }
+                listFrom = null;
+            });
         }
 
         /// <summary>놓은 출구점 안내판의 기둥을 바꿈. 서는 자리가 달라 같은 길 · 같은 쪽(양쪽은 갈라지는 끝)에 다시 맞춤.</summary>

@@ -62,6 +62,12 @@ namespace RoadManager.Signs
             return n;
         }
 
+        /// <summary>문구 칸에 적을 수 있는 글자 수. 문형에서 길게 적은 것을 기둥으로 옮겨도 글 칸이 뒤를 잘라 버리지 않게 이미 적힌 만큼은 둠.</summary>
+        internal static int Limit(Kind k, string now) => Mathf.Max(Faces.Korean(k) || Faces.Gantry(k) ? 14 : 7, now.Length);
+
+        /// <summary>일본 판에서 칸을 넘어 뒤가 안 보이는 문구가 있음(한국 판은 줄여서 다 보임).</summary>
+        internal static bool Cut(Sign s) => !Faces.Korean(s.Kind) && Mathf.Max(Cells(s.Text[0]), Cells(s.Text[1])) > (Faces.Gantry(s.Kind) ? 14f : 7f);
+
         static string M(float m) => m < 950f ? Mathf.Max(100, Mathf.RoundToInt(m / 100f) * 100) + "m" : (m / 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "km";
 
         /// <summary>지금 보일 화면들(차례대로). 보일 것이 없으면 빈 배열.</summary>
