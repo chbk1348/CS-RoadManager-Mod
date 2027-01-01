@@ -14,7 +14,9 @@ namespace RoadManager.Signs
         internal static string SelfCheck(byte[] file, string dump)
         {
             parts = Read(file);
-            for (int k = 0; k <= (int)Kind.JpToll; k++)
+            string marks = NoticeArt.SelfCheck();
+            if (marks != null) return "표지 도안 " + marks;
+            for (int k = 0; k <= (int)Faces.Last; k++)
                 for (int lanes = 1; lanes <= 6; lanes++)
                     foreach (bool left in new[] { false, true })
                     {
@@ -56,7 +58,7 @@ namespace RoadManager.Signs
                 if (Faces.Defs(Kind.KrGantry)[i].Type != Faces.Defs(Kind.KrTwin)[i].Type) return "기둥 양쪽의 칸 " + i;
             string read = Reading.SelfCheck();
             if (read != null) return "이름 바꾸기: " + read;
-            for (var k = Kind.KrGuide; k <= Kind.JpToll; k++)
+            for (var k = Kind.KrGuide; k <= Faces.Last; k++)
             {
                 if (!Faces.Placed(k)) continue;
                 // 새로 놓는 판은 빈 칸으로 시작해도 모양이 있음
@@ -68,9 +70,9 @@ namespace RoadManager.Signs
                 empty.PostR = 5f;
                 empty.Room = 6f;
                 for (int i = 0; i < empty.Text.Length; i++)
-                    if (empty.Text[i].Length > 0 && Faces.Defs(k)[i].Type is not (Field.Turn or Field.Shop)) return "처음부터 글이 있음 " + k;
+                    if (empty.Text[i].Length > 0 && Faces.Defs(k)[i].Type is not (Field.Turn or Field.Shop or Field.Mark)) return "처음부터 글이 있음 " + k;
                 foreach (var p in Arrange(empty))
-                    if (!(p.Width > 0.5f && p.Plate.Tall(p.Width) > 0.2f)) return "빈 판 " + k;
+                    if (!(p.Width >= 0.5f && p.Plate.Tall(p.Width) > 0.2f)) return "빈 판 " + k;
                 if (Arrange(empty).Length == 0 || !Faces.Gantry(k) && !Faces.Led(k) && Mast(empty, float.MaxValue).Length == 0) return "빈 판이 없음 " + k;
             }
             string line = Roads.Check.Run();
@@ -164,9 +166,9 @@ namespace RoadManager.Signs
             {
                 var a = all[i];
                 if (Faces.Gantry(k) && !Faces.Led(k) && lanes == 1 && all.Length < 3) return "한 차로에서 판이 빠짐";
-                if (a.Width < 1f || a.Width > 24f) return "판 폭 " + a.Width;
+                if (a.Width < (Faces.Small(k) ? 0.5f : 1f) || a.Width > 24f) return "판 폭 " + a.Width;
                 if (Faces.Gantry(k) && (a.X - a.Width * 0.5f < s.PostL || a.X + a.Width * 0.5f > s.PostR)) return "판이 기둥 밖 " + i;
-                if (!Faces.Gantry(k) && k != Kind.KrOut && Mathf.Abs(a.X) < a.Width * 0.5f + 0.15f) return "판이 기둥에 닿음";
+                if (!Faces.Gantry(k) && k != Kind.KrOut && !Faces.Small(k) && Mathf.Abs(a.X) < a.Width * 0.5f + 0.15f) return "판이 기둥에 닿음";
                 for (int j = 0; j < i && !a.Plate.Glow; j++)
                 {
                     var b = all[j];

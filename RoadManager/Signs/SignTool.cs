@@ -236,7 +236,7 @@ namespace RoadManager.Signs
                     if (Mathf.Abs(x - p.X) < p.Width * 0.5f + Pad && y > p.Y - Pad && y < p.Y + p.Plate.Tall(p.Width) + Pad) min = pt;
                 }
             }
-            float top = gantry ? BeamHigh : Mathf.Max(Tall, s.FootL + Tall);
+            float top = gantry ? BeamHigh : s.FootL + (Faces.Small(s.Kind) ? 3.2f : Tall);
             for (int i = 0; i < (gantry ? 2 : 1); i++)
             {
                 float px = !gantry ? 0f : i == 0 ? s.PostL : s.PostR, foot = !gantry ? 0f : i == 0 ? s.FootL : s.FootR, flat = d.x * d.x + d.z * d.z;
@@ -331,19 +331,20 @@ namespace RoadManager.Signs
         /// <summary>
         /// 이 자리의 side 쪽 길 끝. 합류 · 분기 구간처럼 같은 쪽으로 가는 옆 길이 맞닿아 있으면 거기까지 한 길로 봄.
         /// dir · right = 차로 자리의 기준(뒤집힌 구간이면 돌린 것), go = 그쪽 차가 가는 쪽.
+        /// among = 미리 추려 둔 둘레의 길(없으면 여기서 찾음), joined = 한 길로 본 옆 길을 담을 곳.
         /// </summary>
-        internal static Rim End(ushort self, Vector3 mid, Vector3 dir, Vector3 right, float side, Vector3 go)
+        internal static Rim End(ushort self, Vector3 mid, Vector3 dir, Vector3 right, float side, Vector3 go, List<ushort> among = null, List<ushort> joined = null)
         {
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
             var toward = right * side;
             var rim = Rims(self, mid, dir, right, side, out _);
-            Around(mid + toward * rim.Edge);
+            if (among == null) Around(mid + toward * rim.Edge);
             for (int pass = 0; pass < 4; pass++)
             {
                 bool more = false;
-                foreach (ushort id in around)
+                foreach (ushort id in among ?? around)
                 {
-                    if (id == self || b[id].Info.m_lanes == null) continue;
+                    if (id == self || b[id].Info.m_lanes == null || Flat(b[id].m_middlePosition, mid) > b[id].m_averageLength * 0.5f + Widest * 2f) continue;
                     b[id].GetClosestPositionAndDirection(mid + toward * rim.Edge, out var q, out var d);
                     float along = Vector3.Dot(d, go);
                     if (Mathf.Abs(q.y - mid.y) > 1.5f || Mathf.Abs(Vector3.Dot(q - mid, dir)) > 4f || Mathf.Abs(along) < 0.9f || Route.Ways(id) != (along > 0f ? 1 : 2)) continue;
@@ -353,6 +354,7 @@ namespace RoadManager.Signs
                     float at = Vector3.Dot(q - mid, toward);
                     if (!Joins(rim.Edge, at - near, at + o.Edge)) continue;
                     rim = new Rim { Own = Mathf.Max(rim.Own, at + o.Own), Edge = at + o.Edge, Half = at + o.Half, Bare = o.Bare };
+                    joined?.Add(id);
                     more = true;
                 }
                 if (!more) break;
@@ -388,14 +390,27 @@ namespace RoadManager.Signs
             l = Mathf.Clamp(-Mathf.Min(a, b) / half, 0.7f, 2f);
         }
 
+        static readonly Dictionary<int, Bezier3> rims = new();
+        static int rimsAt = -1;
+
         /// <summary>도로 한쪽 옆선이 이 자리를 가로지르는 곳(오른쪽 +). 옆선이 여기까지 안 오면 가까운 끝.</summary>
         static float Across(ushort id, bool left, Vector3 mid, Vector3 dir, Vector3 right)
         {
-            ref var seg = ref Singleton<NetManager>.instance.m_segments.m_buffer[id];
-            var c = new Bezier3();
-            seg.CalculateCorner(id, true, true, left, out c.a, out var from, out bool smoothA);
-            seg.CalculateCorner(id, true, false, !left, out c.d, out var to, out bool smoothD);
-            NetSegment.CalculateMiddlePoints(c.a, from, c.d, to, smoothA, smoothD, out c.b, out c.c);
+            // 시설물은 한 프레임에 같은 구간을 수십 번 물음
+            if (rimsAt != Time.frameCount)
+            {
+                rimsAt = Time.frameCount;
+                rims.Clear();
+            }
+            int key = left ? -id : id;
+            if (!rims.TryGetValue(key, out var c))
+            {
+                ref var seg = ref Singleton<NetManager>.instance.m_segments.m_buffer[id];
+                seg.CalculateCorner(id, true, true, left, out c.a, out var from, out bool smoothA);
+                seg.CalculateCorner(id, true, false, !left, out c.d, out var to, out bool smoothD);
+                NetSegment.CalculateMiddlePoints(c.a, from, c.d, to, smoothA, smoothD, out c.b, out c.c);
+                rims[key] = c;
+            }
             return Cross(c, mid, dir, right);
         }
 
@@ -533,7 +548,8 @@ namespace RoadManager.Signs
             else
             {
                 bool wide = s.Kind == Kind.KrOut;
-                float half = near.Half, off = near.Edge + (wide ? OutGap : near.Bare ? -Inside : PostGap), clear = half + (wide ? ShelfOut : ShelfGap);
+                // 작은 표지는 판이 기둥 가운데에 달려, 판 안쪽 끝이 끝선에서 25cm 떨어지게 길 밖으로
+                float half = near.Half, off = near.Edge + (wide ? OutGap : Faces.Small(s.Kind) ? 0.25f + SignModel.Arrange(s)[0].Width * 0.5f : near.Bare ? -Inside : PostGap), clear = half + (wide ? ShelfOut : ShelfGap);
                 // 고가에서는 난간에 박히지 않게 다리 바깥으로(길 안쪽에 여유가 있으면 그대로 길 위)
                 if (off > half - 0.6f && off < clear && High(mid, right, side * clear)) off = clear;
                 float post = side * off, lane = (s.LaneR - s.LaneL) / lanes, use = lane * Mathf.Min(2, lanes);

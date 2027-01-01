@@ -33,6 +33,8 @@ namespace RoadManager.Signs
 
         static string Folder(string sub) => Path.Combine(CSModernModBase.Folder() ?? throw new IOException("모드 폴더를 찾지 못함"), sub);
 
+        internal static string ModelFile(string name) => Path.Combine(Folder("Models"), name);
+
         internal static bool Load()
         {
             if (frame != null) return true;
@@ -296,6 +298,12 @@ namespace RoadManager.Signs
                 var p = Faces.KrOut(s.Text);
                 return new[] { new Panel { Plate = p, Width = p.Meters, Y = 1.5f + Lift(s), Z = -0.1f } };
             }
+            if (Faces.Small(s.Kind))
+            {
+                // 판 아래까지 1.8m, 일본 도로명은 사람 머리 위로
+                var p = Faces.Notice(s.Kind) ? Faces.Notice(s.Text[0]) : Faces.JpStreet(Reading.Shown(s));
+                return new[] { new Panel { Plate = p, Width = p.Meters, Y = (Faces.Notice(s.Kind) ? 1.8f : 2.5f) + Lift(s), Z = -0.065f } };
+            }
             if (Faces.Led(s.Kind)) return Screen(s);
             if (!Faces.Gantry(s.Kind)) return Mast(s, s.Room);
             var f = Reading.Shown(s);
@@ -407,6 +415,7 @@ namespace RoadManager.Signs
         internal static Panel[] Mast(Sign s, float room)
         {
             if (Faces.Twin(s.Kind)) return Twin(s);
+            if (Faces.Small(s.Kind)) return Arrange(s);
             var f = Reading.Shown(s);
             var list = new List<Panel>();
             float y = 5f + Lift(s), scale = 0f;
@@ -446,6 +455,8 @@ namespace RoadManager.Signs
                     break;
                 case Kind.KrToll: Put(Faces.KrToll(f, s.DistanceText)); break;
                 case Kind.JpToll: Put(Faces.JpToll(f, s.DistanceText)); break;
+                case Kind.KrStreet: Put(Faces.KrStreet(f)); break;
+                case Kind.KrRoads: Put(Faces.KrRoads(f)); break;
                 case Kind.KrMiles: Put(Faces.KrMiles(f, s.To)); break;
                 case Kind.KrAhead:
                     Put(Faces.KrExit(f, 0, true, s.DistanceText));
@@ -758,7 +769,9 @@ namespace RoadManager.Signs
         {
             float w = p.Width, h = p.Plate.Tall(w), k = w / p.Plate.W, r = (p.Plate.Ground == 0x0A47A3 || p.Plate.Glow || p.Plate.Deep > 0f ? 4f : 9f) * k, depth = Mathf.Max(0.03f, p.Plate.Deep);
             var rim = new List<Vector2>();
-            for (int q = 0; q < 4; q++)
+            if (p.Plate.Rim != null)
+                foreach (var q in p.Plate.Rim) rim.Add(new Vector2((q.X - 0.5f) * w, (1f - q.Y) * h));
+            for (int q = 0; q < 4 && p.Plate.Rim == null; q++)
                 for (int i = 0; i <= 3; i++)
                 {
                     float a = Mathf.PI * (1f + q * 0.5f + i / 6f);
@@ -812,6 +825,11 @@ namespace RoadManager.Signs
             shape.Rough = rough;
             if (Faces.Gantry(s.Kind)) Gantry(shape, s, panels);
             else if (Faces.Post(s.Kind)) shape.Bar("rod", P(0f, -0.3f), P(0f, panels[0].Y + 0.7f), 0.03f);
+            else if (Faces.Small(s.Kind))
+            {
+                Shelf(shape, s, 0.4f, 0.3f);
+                shape.Bar("rod", P(0f, -0.3f), P(0f, panels[0].Y + panels[0].Plate.Tall(panels[0].Width) - 0.06f), 0.03f);
+            }
             else if (s.Kind == Kind.KrOut)
             {
                 Shelf(shape, s, 1f, 0.4f);

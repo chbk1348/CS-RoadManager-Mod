@@ -114,6 +114,14 @@ namespace RoadManager.Signs
             Fill(new List<List<Pt>> { p }, color);
         }
 
+        /// <summary>볼록한 윤곽(0~1) 바깥을 칠함.</summary>
+        public void Cut(Pt[] rim, float w, float h, uint color)
+        {
+            var hole = new List<Pt>(rim.Length);
+            foreach (var q in rim) hole.Add(new Pt(q.X * w, q.Y * h));
+            Fill(new List<List<Pt>> { new() { new(0f, 0f), new(w, 0f), new(w, h), new(0f, h) }, hole }, color);
+        }
+
         public void Path(string path, uint color) => Fill(Parse(path, out _), color);
 
         /// <summary>굵기가 있는 길(끝은 잘린 모양, 꺾이는 곳은 둥글게).</summary>

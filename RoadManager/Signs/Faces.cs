@@ -4,9 +4,9 @@ using System.Collections.Generic;
 namespace RoadManager.Signs
 {
     /// <summary>안내판 종류. 세이브에 번호로 남으므로 차례를 바꾸지 않음. 짝수 = 한국(KrFork 만 예외). 거리 표지(Post)는 노선에서 만들고, 한 벌(Set)은 여러 판에 나눠 넣을 글을 받는 자리라 둘 다 저장하지 않음.</summary>
-    internal enum Kind { KrGuide, JpGuide, KrGantry, JpGantry, KrAhead, JpAhead, KrMiles, JpMiles, KrPost, JpPost, KrOut, JpEnter, KrEntry, JpLedGantry, KrLedGantry, JpLedPost, KrLedPost, JpExitSet, KrExitSet, JpGateSet, KrGateSet, JpExitPole, KrExitPole, KrFork, KrTwin, JpTwin, KrRest, JpRest, KrToll, JpToll }
+    internal enum Kind { KrGuide, JpGuide, KrGantry, JpGantry, KrAhead, JpAhead, KrMiles, JpMiles, KrPost, JpPost, KrOut, JpEnter, KrEntry, JpLedGantry, KrLedGantry, JpLedPost, KrLedPost, JpExitSet, KrExitSet, JpGateSet, KrGateSet, JpExitPole, KrExitPole, KrFork, KrTwin, JpTwin, KrRest, JpRest, KrToll, JpToll, KrNotice, JpNotice, KrStreet, JpStreet, KrRoads }
 
-    internal enum Field { Text, Roman, Route, Number, Side, Place, Turn, Shop }
+    internal enum Field { Text, Roman, Route, Number, Side, Place, Turn, Shop, Mark }
 
     /// <summary>입력칸 하나.</summary>
     internal struct FieldDef
@@ -27,6 +27,8 @@ namespace RoadManager.Signs
         /// <summary>스스로 빛나는 화면(뒷면 · 받침 없이 앞면만) · 상자 깊이(m, 0 = 얇은 판).</summary>
         public bool Glow;
         public float Deep;
+        /// <summary>네모가 아닌 판의 윤곽(0~1, y 는 아래가 +, 왼쪽에서 아래로 도는 차례). null = 모서리가 둥근 네모.</summary>
+        public Pt[] Rim;
 
         public float Tall(float width) => width * H / W;
     }
@@ -135,6 +137,24 @@ namespace RoadManager.Signs
         static readonly FieldDef[] krRest = { T("휴게소", "지명", "새솔"), R("휴게소", "Saesol"), new("시설", "시설", Field.Shop, "fgr") }, jpRest = { T("휴게소", "지명", "緑台"), R("휴게소", "Midoridai"), new("시설", "시설", Field.Shop, "gfr") },
             krToll = { T("요금소", "글", "요금내는곳"), R("요금소", "Tollgate") }, jpToll = { T("요금소", "글", "料金所"), R("요금소", "TOLL GATE") };
 
+        // 주의 · 지시 표지: 도안 번호(NoticeArt)
+        static readonly FieldDef[] krNotice = { new("표지", "표지", Field.Mark, "k101") }, jpNotice = { new("표지", "표지", Field.Mark, "j201-A") };
+
+        static readonly FieldDef[] krStreet =
+        {
+            T("만나는 길", "도로 이름", "새솔로"), R("만나는 길", "Saesol-ro"), K("만나는 길", "e"), No("만나는 길", "60"),
+            T("목적지", "왼쪽", "시청"), T("목적지", "직진", "구청"), T("목적지", "오른쪽", "새솔역"), new("양쪽 방향", "왼쪽", Field.Side, "북N"), new("양쪽 방향", "오른쪽", Field.Side, "남S"),
+        };
+
+        static readonly FieldDef[] krRoads =
+        {
+            T("왼쪽", "도로 이름", "강변로"), R("왼쪽", "Gangbyeon-ro"), T("왼쪽", "목적지", "강변역"),
+            T("직진", "도로 이름", "새솔로"), R("직진", "Saesol-ro"), T("직진", "목적지", "시청"),
+            T("오른쪽", "도로 이름", "북항대로"), R("오른쪽", "Bukhang-daero"), T("오른쪽", "목적지", "북항"),
+        };
+
+        static readonly FieldDef[] jpStreet = { T("이 길", "도로 이름", "緑台通り"), R("이 길", "Midoridai-dori Ave.") };
+
         static FieldDef Arrow(string v) => new("화살표", "화살표", Field.Turn, v);
 
         // 한 벌에 넣을 글(Bundle 이 판마다 나눠 넣음)
@@ -164,7 +184,9 @@ namespace RoadManager.Signs
             No("곧은 쪽", "E4"), T("곧은 쪽", "도로 이름", "北部道"), R("곧은 쪽", "HOKUBU EXP"), T("곧은 지명", "지명", "北中央JCT."), R("곧은 지명", "Kita-Chuo"),
         };
 
-        static readonly FieldDef[][] defs = { krGuide, jpGuide, krGantry, jpGantry, krAhead, jpAhead, krMiles, jpMiles, post, post, krOut, jpEnter, krEntry, jpLed, krLed, jpLed, krLed, jpExitSet, krExitSet, jpGateSet, krGateSet, jpGantry, krGantry, krFork, krTwin, jpGantry, krRest, jpRest, krToll, jpToll };
+        static readonly FieldDef[][] defs = { krGuide, jpGuide, krGantry, jpGantry, krAhead, jpAhead, krMiles, jpMiles, post, post, krOut, jpEnter, krEntry, jpLed, krLed, jpLed, krLed, jpExitSet, krExitSet, jpGateSet, krGateSet, jpGantry, krGantry, krFork, krTwin, jpGantry, krRest, jpRest, krToll, jpToll, krNotice, jpNotice, krStreet, jpStreet, krRoads };
+        /// <summary>마지막 종류.</summary>
+        internal const Kind Last = Kind.KrRoads;
 
         public static FieldDef[] Defs(Kind k) => defs[(int)k];
 
@@ -173,7 +195,16 @@ namespace RoadManager.Signs
         public static bool Miles(Kind k) => k is Kind.KrMiles or Kind.JpMiles;
 
         /// <summary>세이브에 넣는 종류(놓을 수 있는 판).</summary>
-        public static bool Placed(Kind k) => k <= Kind.KrLedPost && !Post(k) || k is >= Kind.JpExitPole and <= Kind.JpToll;
+        public static bool Placed(Kind k) => k <= Kind.KrLedPost && !Post(k) || k is >= Kind.JpExitPole and <= Last;
+
+        /// <summary>주의 · 지시 표지.</summary>
+        public static bool Notice(Kind k) => k is Kind.KrNotice or Kind.JpNotice;
+
+        /// <summary>도로 이름을 적는 판.</summary>
+        public static bool Street(Kind k) => k is >= Kind.KrStreet and <= Kind.KrRoads;
+
+        /// <summary>길가의 가는 기둥에 단 작은 판.</summary>
+        public static bool Small(Kind k) => Notice(k) || k == Kind.JpStreet;
 
         public static bool Led(Kind k) => k is >= Kind.JpLedGantry and <= Kind.KrLedPost;
 
@@ -316,6 +347,126 @@ namespace RoadManager.Signs
             }
             p.Text(c, 192f, 20f, dist, W, 0, 90f, true);
         });
+
+        // ---------------- 도로명
+
+        /// <summary>목적지 상자: 녹색 바탕에 흰 테두리.</summary>
+        static void Goal(Painter p, string[] f, int i, float x, float y, float max)
+        {
+            if (f[i].Length == 0) return;
+            float w = Math.Min(max, p.Width(f[i], 21f) + 12f);
+            p.Rect(x - w * 0.5f, y - 14f, w, 28f, W, 3f);
+            p.Rect(x - w * 0.5f + 1.5f, y - 12.5f, w - 3f, 25f, KrGreen, 2f);
+            Txt(p, f, i, x, y + 7.5f, 21f, 0, w - 10f);
+        }
+
+        /// <summary>도로명형 방향 안내판(기준 ref/한국-한길체-도로명.png 위 그림): 방향마다 녹색 상자에 목적지, 그 아래 도로 이름. 폭은 410 과 같게 어림.</summary>
+        public static Plate KrRoads(string[] f) => Board(400f, 200f, KrBlue, 3.9f, 8f, p =>
+        {
+            bool l = f[0].Length + f[2].Length > 0, u = f[3].Length + f[5].Length > 0, r = f[6].Length + f[8].Length > 0;
+            // 왼쪽 길이 없으면 왼쪽으로 당기고 오른쪽 글에 자리를 더 줌
+            float c = l ? 200f : 130f;
+            if (u || l || r) p.Way($"M{c} 190V{(u ? 104f : 156f)}", 11f, W);
+            if (u) Head(p, c, 90f, 0f, 11f);
+            if (l) { p.Way("M200 156H140", 11f, W); Head(p, 124f, 156f, -90f, 11f); }
+            if (r) { p.Way($"M{c} 156H{c + 60f}", 11f, W); Head(p, c + 76f, 156f, 90f, 11f); }
+            void Name(int i, float x, float y, float max)
+            {
+                Goal(p, f, i + 2, x, y, max);
+                Txt(p, f, i, x, y + 39f, 25f, 0, max);
+                Txt(p, f, i + 1, x, y + 56f, 15f, 0, max, true);
+            }
+            Name(3, c, 24f, 190f);
+            Name(0, 62f, 112f, 108f);
+            Name(6, l ? 338f : 303f, 112f, l ? 108f : 174f);
+        });
+
+        /// <summary>만나는 길의 이름을 미리 알리는 판(같은 자료의 아래 그림): 위에 방향마다 목적지, 아래에 도로 이름과 양쪽이 가는 방위. 폭은 어림.</summary>
+        public static Plate KrStreet(string[] f)
+        {
+            bool goals = f[4].Length + f[5].Length + f[6].Length > 0;
+            float top = goals ? 36f : 0f, h = top + 70f;
+            return new Plate
+            {
+                W = 344f, H = h, Ground = goals ? KrGreen : KrBlue, Meters = 3.9f,
+                Draw = p =>
+                {
+                    if (goals)
+                    {
+                        p.Rect(0f, top, 344f, h - top, KrBlue);
+                        p.Rect(0f, top - 2f, 344f, 2f, W);
+                        foreach (float x in new[] { 114f, 229f }) p.Rect(x, 0f, 2f, top, W);
+                        if (f[4].Length > 0)
+                        {
+                            Head(p, 9f, 17.5f, -90f, 4.5f);
+                            p.Way("M12 17.5H24", 4.5f, W);
+                            Txt(p, f, 4, 29f, 26f, 23f, -1, 81f);
+                        }
+                        if (f[5].Length > 0)
+                        {
+                            float w = Math.Min(86f, p.Width(f[5], 23f)), x = 172f - w * 0.5f - 11f;
+                            Head(p, x, 9f, 0f, 4.5f);
+                            p.Way($"M{F(x)} 12V26", 4.5f, W);
+                            Txt(p, f, 5, 172f + 11f, 26f, 23f, 0, 86f);
+                        }
+                        if (f[6].Length > 0)
+                        {
+                            Head(p, 335f, 17.5f, 90f, 4.5f);
+                            p.Way("M332 17.5H320", 4.5f, W);
+                            Txt(p, f, 6, 315f, 26f, 23f, 1, 81f);
+                        }
+                    }
+                    float c = top + 35f;
+                    KrRoute(p, f, 2, 3, 26f, c, f[2] == "e" ? 36f : 26f);
+                    void Way(int i, float x, float d)
+                    {
+                        if (f[i].Length == 0) return;
+                        p.Key = i;
+                        p.Way($"M{F(x + d * 13f)} {F(c - 17f)}L{F(x)} {F(c)}L{F(x + d * 13f)} {F(c + 17f)}", 6f, W);
+                        p.Text(x + d * 23f, c + 7f, 20f, f[i].Substring(f[i].Length - 1), W, 0, 0f, true);
+                        p.Key = -1;
+                    }
+                    Way(7, 55f, 1f);
+                    Way(8, 318f, -1f);
+                    Txt(p, f, 0, 186f, c + 3f, 31f, 0, 190f);
+                    Txt(p, f, 1, 186f, c + 25f, 20f, 0, 190f, true);
+                },
+            };
+        }
+
+        /// <summary>일본 道路の通称名(119-B, 국토교통성 일람표): 양 끝이 뾰족한 파란 테에 흰 바탕. 폭은 어림.</summary>
+        public static Plate JpStreet(string[] f) => new()
+        {
+            W = 292f, H = 88f, Ground = JpBlue, Meters = 1.2f,
+            Rim = new Pt[] { new(0f, 0.5f), new(0.075f, 1f), new(0.925f, 1f), new(1f, 0.5f), new(0.925f, 0f), new(0.075f, 0f) },
+            Draw = p =>
+            {
+                p.Way("M4.5 44L24 4H268L287.5 44L268 84H24Z", 2f, W);
+                p.Path("M40 9H252L263 44L252 79H40L29 44Z", W);
+                Txt(p, f, 0, 146f, 48f, 38f, 0, 210f, false, JpBlue);
+                Txt(p, f, 1, 146f, 71f, 23f, 0, 210f, true, JpBlue);
+            },
+        };
+
+        // ---------------- 주의 · 지시 표지
+
+        public static Plate Notice(string code)
+        {
+            var m = NoticeArt.Find(code);
+            return new Plate { W = 100f, H = 100f * m.Tall, Ground = m.Edge, Meters = m.Meters, Rim = m.Rim, Draw = p => NoticeArt.Draw(p, m) };
+        }
+
+        /// <summary>목록에 보일 그림(바탕은 비침).</summary>
+        public static Plate Icon(Mark m)
+        {
+            var b = new Plate { W = 100f, H = 100f * m.Tall };
+            b.Draw = p =>
+            {
+                NoticeArt.Draw(p, m);
+                p.Cut(m.Rim, b.W, b.H, b.Ground);
+            };
+            return b;
+        }
 
         // ---------------- 노선
 

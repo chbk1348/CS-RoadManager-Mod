@@ -92,7 +92,7 @@ namespace RoadManager.Signs
         {
             var d = Faces.Defs(k);
             var s = new Sign { Kind = k, Text = new string[d.Length], To = new Dest[Faces.Rows(k)], Link = new int[d.Length] };
-            for (int i = 0; i < d.Length; i++) s.Text[i] = sample || d[i].Type is Field.Turn or Field.Shop ? d[i].Default : "";
+            for (int i = 0; i < d.Length; i++) s.Text[i] = sample || d[i].Type is Field.Turn or Field.Shop or Field.Mark ? d[i].Default : "";
             s.Auto = Roads.Numbers.Slots(k);
             return s;
         }
@@ -156,10 +156,11 @@ namespace RoadManager.Signs
         {
             get
             {
+                if (Faces.Notice(Kind)) return NoticeArt.Find(Text[0]).Name;
                 string t = "";
                 var d = Faces.Defs(Kind);
                 for (int i = 0; i < d.Length; i++)
-                    if ((d[i].Name is "지명" or "글" || Kind == Kind.KrOut) && Text[i].Length > 0) t += (t.Length > 0 ? " · " : "") + Text[i];
+                    if ((d[i].Name is "지명" or "글" || Kind == Kind.KrOut || Faces.Street(Kind) && d[i].Name == "도로 이름") && Text[i].Length > 0) t += (t.Length > 0 ? " · " : "") + Text[i];
                 if (Faces.Led(Kind)) t = (Text[0] + " " + Text[1]).Trim();
                 return t.Length > 0 ? t : "글 없음";
             }

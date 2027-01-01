@@ -72,7 +72,7 @@ namespace RoadManager.Roads
             return Wait("바", ref at, Make) == null ? "실패한 뒤 멈춤" : null;
         }
 
-        internal static string Run() => Pictures() ?? Edges.SelfCheck() ?? Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles();
+        internal static string Run() => Pictures() ?? Edges.SelfCheck() ?? Labels() ?? Dice.SelfCheck() ?? Save() ?? Points() ?? Choice() ?? Rename() ?? Link() ?? Ways() ?? Judging() ?? Placing() ?? Bundles() ?? Streets.SelfCheck();
 
         static string Labels()
         {

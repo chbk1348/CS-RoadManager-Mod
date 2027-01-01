@@ -18,6 +18,7 @@ namespace RoadManager.Roads
         /// <summary>구간마다 앞선 노선(고속도로 → 국도 → 지방도, 같으면 먼저 그은 것). 도로 이름과 같은 차례.</summary>
         static readonly Dictionary<ushort, Line> on = new();
         static readonly Func<ushort, Line> look = On;
+        static readonly Func<ushort, string> name = id => Singleton<NetManager>.instance.GetSegmentName(id);
         static Sign last;
         static ushort lastSeg;
         static Kind lastKind;
@@ -93,6 +94,7 @@ namespace RoadManager.Roads
             }
             var w = Bundle.Roads();
             ushort node = toEnd ? b[seg].m_endNode : b[seg].m_startNode;
+            if (Faces.Street(s.Kind)) return Streets.Fill(s, w, name, look, Places.Map, seg, node, draft, force);
             if (Faces.Stop(s.Kind)) return Places.Aim(w, s, seg, node, draft, force);
             if (Faces.Miles(s.Kind)) return Rows(s, Towns.Listed(w, Places.Of, Places.Map, seg, node, s.To.Length), w.Pos, draft, force);
             Found f;
@@ -290,6 +292,9 @@ namespace RoadManager.Roads
             return d[i].Name == "지명" || k == Kind.JpGuide && d[i].Group == "고속도로";
         }
 
+        /// <summary>이 칸에서 시작하는 저절로 채울 묶음의 칸 수(없으면 0).</summary>
+        static int Size(Kind k, FieldDef[] d, int i) => Named(k, d, i) ? 2 : Mathf.Max(Links.Slot(d, i), Faces.Street(k) ? Streets.Size(d, i) : 0);
+
         static Town To(Kind k, in Found f, string group, bool korean)
         {
             if (group.EndsWith(Second)) return To(k, f, group.Substring(0, group.Length - Second.Length), korean)?.Then;
@@ -346,7 +351,7 @@ namespace RoadManager.Roads
                 return;
             }
             for (int i = Mathf.Max(0, field - 1); i <= field; i++)
-                if (Named(s.Kind, d, i)) s.Auto &= ~(1 << i);
+                if (d[i].Type != Field.Route && d[i].Type != Field.Number && Size(s.Kind, d, i) > field - i) s.Auto &= ~(1 << i);
         }
 
         internal static bool Put(Sign s, in Found f, bool draft, bool force)
@@ -394,7 +399,7 @@ namespace RoadManager.Roads
             var d = Faces.Defs(k);
             int all = Places.Key(k) < 0 ? 0 : 1 << Places.Key(k);
             for (int i = 0; i < d.Length; i++)
-                if (Links.Slot(d, i) > 0 || Named(k, d, i)) all |= 1 << i;
+                if (Size(k, d, i) > 0) all |= 1 << i;
             return all;
         }
 
@@ -407,7 +412,7 @@ namespace RoadManager.Roads
             {
                 if ((Slots(s.Kind) >> i & 1) == 0) continue;
                 // 줄이나 묶음의 글이 모두 비었는지
-                int size = Faces.Miles(s.Kind) || Named(s.Kind, d, i) ? 2 : Mathf.Max(1, Links.Slot(d, i));
+                int size = Faces.Miles(s.Kind) ? 2 : Mathf.Max(1, Size(s.Kind, d, i));
                 bool none = !Faces.Miles(s.Kind) || !s.To[i / (d.Length / s.To.Length)].Set;
                 for (int k = 0; k < size && none; k++) none = s.Text[i + k].Length == 0;
                 if (none && i == Places.Key(s.Kind)) none = Places.Blank(s);
@@ -421,6 +426,7 @@ namespace RoadManager.Roads
         {
             var d = Faces.Defs(s.Kind);
             bool Auto(int i) => (s.Auto >> i & 1) != 0;
+            if (Faces.Street(s.Kind) && n < 3) return n == 0 ? Streets.Gap(s) : null;
             if (n == 0)
             {
                 bool any = false;
@@ -465,7 +471,7 @@ namespace RoadManager.Roads
             int all = Places.Key(s.Kind) >= 0 && s.Place == 0 && Places.Plain(s) ? 1 << Places.Key(s.Kind) : 0;
             for (int i = 0; i < d.Length; i++)
             {
-                int size = Named(s.Kind, d, i) ? 2 : Links.Slot(d, i);
+                int size = Size(s.Kind, d, i);
                 bool same = size > 0 && s.Link[i] == 0 && (s.To.Length == 0 || !s.To[i / (d.Length / s.To.Length)].Set);
                 for (int k = 0; k < size && same; k++) same = s.Text[i + k] == d[i + k].Default;
                 if (same) all |= 1 << i;

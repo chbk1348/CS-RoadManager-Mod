@@ -122,7 +122,7 @@ namespace RoadManager.Fixtures
             foreach (var s in path) own.Add(s.Seg);
             var runs = new List<List<Vector3>>();
             List<Vector3> run = null;
-            var near = new List<ushort>();
+            List<ushort> near = new(), beside = new(), joined = new();
             var stops = new List<Vector3>();
             for (int i = 0; i < path.Count; i++)
             {
@@ -135,9 +135,14 @@ namespace RoadManager.Fixtures
                 float from = i == 0 ? at : toEnd ? 0f : 1f, end = i == path.Count - 1 ? to : toEnd ? 1f : 0f, len = Mathf.Abs(end - from) * b[id].m_averageLength;
                 var c = MapStroke.Road(id);
                 bool along = toEnd == ((b[id].m_flags & NetSegment.Flags.Invert) == 0), both = Route.Ways(id) == 3;
-                if (!SignTool.Lanes(info, Right == along ? 1f : -1f, out _, out float edge, out _, out _, out _, out _)) edge = info.m_halfWidth;
-                float x = median ? Middle(info) * (along ? 1f : -1f) : (edge + gap) * (Right ? 1f : -1f);
+                float side = Right == along ? 1f : -1f, half = info.m_halfWidth;
+                bool lanes = SignTool.Lanes(info, side, out bool forward, out _, out _, out _, out _, out _);
+                float x = median ? Middle(info) * (along ? 1f : -1f) : (half + gap) * (Right ? 1f : -1f);
                 Around(near, b[id].m_middlePosition, b[id].m_averageLength * 0.5f + 40f, own);
+                // 합류 차로는 늘 일방통행
+                beside.Clear();
+                foreach (ushort s in near)
+                    if (Route.Ways(s) != 3) beside.Add(s);
                 int n = Mathf.Max(1, Mathf.CeilToInt(len / Raw));
                 for (int k = i == 0 ? 0 : 1; k <= n; k++)
                 {
@@ -149,10 +154,19 @@ namespace RoadManager.Fixtures
                     ushort twin = 0;
                     bool ok = !info.m_netAI.IsUnderground();
                     if (ok && median && !both) ok = Twin(near, id, mid, go * (Route.Ways(id) == 1 == toEnd ? 1f : -1f), right, info.m_halfWidth, out x, out twin);
-                    float off = snug && !median && Mathf.Abs(x) > info.m_halfWidth && SignTool.High(mid.y, mid + right * x) ? Mathf.Sign(x) * info.m_halfWidth : x;
+                    joined.Clear();
+                    if (ok && !median && lanes)
+                    {
+                        // 합류 차로가 붙은 곳은 그 바깥 끝에. 폭은 게임이 그리는 옆선에서
+                        var dir = along ? go : -go;
+                        var rim = SignTool.End(id, mid, dir, along ? right : -right, side, forward ? dir : -dir, beside, joined);
+                        x = (rim.Edge + gap) * (Right ? 1f : -1f);
+                        half = rim.Half;
+                    }
+                    float off = snug && !median && Mathf.Abs(x) > half && SignTool.High(mid.y, mid + right * x) ? Mathf.Sign(x) * half : x;
                     var p = mid + right * off;
-                    p.y = SignTool.Foot(mid, right, off, info.m_halfWidth);
-                    if (ok) ok = !Covered(near, twin, p, median ? -Lap : Clear);
+                    p.y = SignTool.Foot(mid, right, off, half);
+                    if (ok) ok = !Covered(near, joined, twin, p, median ? -Lap : Clear);
                     if (ok && stops.Count > 0) ok = !Stopped(stops, mid, go, right, Right ? 1f : -1f);
                     // 꺾인 곳 안쪽에서 뒤로 물러나는 점은 뺌
                     if (ok && run != null && run.Count > 0 && Vector3.Dot(p - run[run.Count - 1], go) < 0.2f) continue;
@@ -232,12 +246,13 @@ namespace RoadManager.Fixtures
             return n == 2 && mine;
         }
 
-        static bool Covered(List<ushort> near, ushort twin, Vector3 p, float gap)
+        /// <summary>다른 길 위임. joined = 한 길로 본 옆 길(그 바깥 끝에 서므로 셈하지 않음).</summary>
+        static bool Covered(List<ushort> near, List<ushort> joined, ushort twin, Vector3 p, float gap)
         {
             var b = Singleton<NetManager>.instance.m_segments.m_buffer;
             foreach (ushort id in near)
             {
-                if (id == twin) continue;
+                if (id == twin || joined.Contains(id)) continue;
                 float half = b[id].Info.m_halfWidth;
                 if (SignTool.Flat(b[id].m_middlePosition, p) > b[id].m_averageLength * 0.5f + half + gap + 4f) continue;
                 var q = b[id].GetClosestPosition(p);
