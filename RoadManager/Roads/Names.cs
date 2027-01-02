@@ -11,7 +11,7 @@ namespace RoadManager.Roads
     /// </summary>
     internal static class Names
     {
-        /// <summary>Old = 바꾸기 전에 직접 지은 이름(없었으면 빈 글), Now = 우리가 붙인 이름.</summary>
+        /// <summary>Old = 바꾸기 전에 직접 지은 이름(없었으면 빈 글), Now = 우리가 붙인 이름(게임이 지은 이름과 같아 직접 지은 이름이 지워졌으면 빈 글).</summary>
         internal struct Was { public string Old, Now; }
 
         internal static readonly Dictionary<ushort, Was> Kept = new();
@@ -23,6 +23,8 @@ namespace RoadManager.Roads
         static volatile Dictionary<string, List<ushort>> outside = new();
         /// <summary>이 도시에서는 이름을 되돌려 둠(모드를 빼기 전에).</summary>
         internal static bool Off;
+        /// <summary>길 이름이 실제로 바뀜: 도로명 안내판을 다시 채울 것(메인 스레드가 봄).</summary>
+        internal static volatile bool Renamed;
 
         internal static void Clear()
         {
@@ -30,7 +32,7 @@ namespace RoadManager.Roads
             seen = new Dictionary<ushort, Was>();
             built.Clear();
             outside = new Dictionary<string, List<ushort>>();
-            Off = false;
+            Off = Renamed = false;
         }
 
         /// <summary>지금 노선들에 맞춤. 겹치는 구간은 고속도로 → 국도 → 지방도, 같으면 먼저 그은 노선.</summary>
@@ -53,6 +55,7 @@ namespace RoadManager.Roads
                     int n = Apply(Kept, want, off, Get, Set, Beside, built, Built, Named);
                     Publish();
                     Outside(want, off);
+                    if (n > 0) Renamed = true;
                     if (n > 0) CSModernLog.Info($"도로 이름 {n}곳을 노선에 맞춤");
                 }
                 catch (Exception e)
@@ -62,6 +65,31 @@ namespace RoadManager.Roads
             });
         }
 
+        /// <summary>길을 다시 찾기 전에 먼저 되돌림. 짝을 못 찾은(업그레이드한) 구간의 기록은 길을 찾은 뒤의 Sync 가 쓰게 남김.</summary>
+        internal static void Undo() => Singleton<SimulationManager>.instance.AddAction(() =>
+        {
+            try
+            {
+                Undo(Kept, Get, Set);
+                Publish();
+            }
+            catch (Exception e)
+            {
+                CSModernLog.Exception(e, "도로 이름 먼저 되돌리기 · 길을 찾은 뒤 다시");
+            }
+        });
+
+        internal static void Undo(Dictionary<ushort, Was> kept, Func<ushort, string> get, Action<ushort, string> set)
+        {
+            foreach (ushort id in new List<ushort>(kept.Keys))
+            {
+                var was = kept[id];
+                if (was.Old == was.Now || get(id) != was.Now) continue;
+                set(id, was.Old);
+                kept[id] = new Was { Old = was.Old, Now = was.Old };
+            }
+        }
+
         internal static void Publish() => seen = new Dictionary<ushort, Was>(Kept);
 
         /// <summary>노선이 이름을 바꾸기 전의 길 이름. 바꾸지 않은 길이면 지금 이름.</summary>
@@ -69,14 +97,18 @@ namespace RoadManager.Roads
         {
             var net = Singleton<NetManager>.instance;
             string now = net.GetSegmentName(id);
-            if (!seen.TryGetValue(id, out var was) || was.Now != now) return now;
-            return was.Old.Length > 0 ? was.Old : net.GetDefaultSegmentName(id);
+            if (!seen.TryGetValue(id, out var was)) return now;
+            string own = net.GetDefaultSegmentName(id);
+            if ((was.Now.Length > 0 ? was.Now : own) != now) return now;
+            return was.Old.Length > 0 ? was.Old : own;
         }
 
         /// <summary>직접 지은 이름(없으면 빈 글, 구간이 없어졌으면 null).</summary>
         internal static string Get(ushort id)
         {
-            var f = Singleton<NetManager>.instance.m_segments.m_buffer[id].m_flags;
+            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
+            if (id >= b.Length) return null; // 한도 모드로 저장한 도시를 그 모드 없이 엶
+            var f = b[id].m_flags;
             if ((f & NetSegment.Flags.Created) == 0) return null;
             if ((f & NetSegment.Flags.CustomName) == 0) return "";
             var who = InstanceID.Empty;
@@ -221,7 +253,10 @@ namespace RoadManager.Roads
             {
                 if (w.Value == want[w.Key]) continue;
                 set(w.Key, want[w.Key]);
-                n++;
+                // 게임이 지은 이름과 같은 이름은 붙지 않고 직접 지은 이름만 지워짐: 그대로 적어야 나중에 되돌림
+                string now = get(w.Key);
+                if (now != null && now != want[w.Key]) kept[w.Key] = new Was { Old = kept[w.Key].Old, Now = now };
+                if (now != w.Value) n++;
             }
             return n;
         }

@@ -54,6 +54,11 @@ namespace RoadManager.Signs
             stand.Ahead = true;
             stand.Restand(Kind.KrTwin);
             if (stand.Text.Length != Faces.Defs(Kind.KrTwin).Length || stand.Link.Length != stand.Text.Length || stand.Ahead || !string.Join("|", stand.Text).StartsWith(was)) return "기둥 바꾸기";
+            // 기둥 양쪽에만 있는 글은 문형으로 바꿔 저장해도 남음
+            stand.Text[13] = "강변";
+            stand.Restand(Kind.KrGantry);
+            var kept = SignSave.Unpack(SignSave.Pack(new[] { stand }, new List<byte[]>()), new List<byte[]>())[0];
+            if (kept.Kind != Kind.KrGantry || string.Join("|", kept.Text) != string.Join("|", stand.Text) || kept.Link.Length != kept.Text.Length) return "안 보이는 칸의 저장";
             for (int i = 0; i < Faces.Defs(Kind.KrGantry).Length; i++)
                 if (Faces.Defs(Kind.KrGantry)[i].Type != Faces.Defs(Kind.KrTwin)[i].Type) return "기둥 양쪽의 칸 " + i;
             // 모두 자동 채우기 되돌리기: 글은 채우기 전으로, 그 사이 바꾼 모양은 그대로 · 글을 고쳤으면 두기
@@ -79,6 +84,16 @@ namespace RoadManager.Signs
             row.Auto = 0;
             row.Text[0] = "E6";
             if ((Roads.Numbers.Empty(row) >> 3 & 1) != 0 || (Roads.Numbers.Empty(row) >> 9 & 1) == 0) return "번호만 적은 줄";
+            // 한국 문형은 번호만 적어도 그 판이 보임
+            var number = Sign.New(Kind.KrGantry);
+            number.Lanes = 2;
+            number.LaneL = number.PostL = -3.6f;
+            number.LaneR = number.PostR = 3.6f;
+            int none = Arrange(number).Length;
+            number.Text[1] = number.Text[7] = "e";
+            number.Text[2] = "60";
+            number.Text[8] = "15";
+            if (none != 1 || Arrange(number).Length != 2) return "번호만 적은 한국 문형 " + none + " " + Arrange(number).Length;
             string cut = CheckOff();
             if (cut != null) return "켜고 끄기: " + cut;
             string sub = CheckSub();

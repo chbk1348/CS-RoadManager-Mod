@@ -268,7 +268,11 @@ namespace RoadManager.Signs
             var now = new State { Evacuating = Singleton<DisasterManager>.instance.IsEvacuating(s.At), Blind = !Speeds.Known };
             if (w.m_currentRain > 0.2f) now.Weather = w.m_properties != null && w.m_properties.m_rainIsSnow ? 2 : 1;
             else if (w.m_currentFog > 0.2f) now.Weather = 3;
-            if (!Route.Road(s, out ushort seg, out var mid, out bool toEnd)) return now;
+            if (!Route.Road(s, out ushort seg, out var mid, out bool toEnd))
+            {
+                now.Blind = true; // 길이 없어진 판에 '앞길 원활'이 나오지 않게
+                return now;
+            }
             var net = Singleton<NetManager>.instance;
             ref var road = ref net.m_segments.m_buffer[seg];
             now.Road = net.GetSegmentName(seg) ?? "";

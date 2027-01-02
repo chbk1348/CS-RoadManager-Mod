@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ColossalFramework.Math;
 using UnityEngine;
 
 namespace RoadManager.Roads
@@ -94,6 +95,19 @@ namespace RoadManager.Roads
 
         Vector3 Chord(ushort seg, ushort node) => Flat(nodes[Other(seg, node)].m_position - nodes[node].m_position);
 
+        /// <summary>교차로에서 구간을 따라 reach(m) 간 자리를 보는 방향.</summary>
+        Vector3 After(ushort seg, ushort node, float reach)
+        {
+            if (seg == 0) return Vector3.zero;
+            float len = Length(seg);
+            if (len <= reach) return Chord(seg, node);
+            ushort other = Other(seg, node);
+            Vector3 from = nodes[node].m_position, to = nodes[other].m_position;
+            NetSegment.CalculateMiddlePoints(from, Out(seg, node), to, Out(seg, other), (nodes[node].m_flags & NetNode.Flags.Middle) != 0, (nodes[other].m_flags & NetNode.Flags.Middle) != 0, out var b, out var c);
+            var way = new Bezier3(from, b, c, to);
+            return Flat(way.Position(way.Travel(0f, reach)) - from);
+        }
+
         /// <summary>from 으로 와서 나갈 수 있는 길의 수(되돌아가기 빼고).</summary>
         public int Exits(ushort node, ushort from)
         {
@@ -135,10 +149,12 @@ namespace RoadManager.Roads
             return Mathf.Atan2(cross, Vector3.Dot(a, b)) * Mathf.Rad2Deg;
         }
 
-        /// <summary>나가는 길이 곧은 길의 오른쪽인지(나란히 벌어지기 시작해도 알 수 있게 다음 교차로 자리로 봄).</summary>
+        /// <summary>나가는 길이 곧은 길의 오른쪽인지(나란히 벌어지기 시작해도 알 수 있게, 짧은 쪽의 다음 교차로만큼 간 자리로 봄).</summary>
         public bool Right(ushort node, ushort through, ushort exit)
         {
-            Vector3 a = Chord(through, node), b = Chord(exit, node);
+            // 뒤에서 굽는 긴 길의 끝까지 보면 좌우가 뒤집힘
+            float reach = Mathf.Min(Length(through), Length(exit));
+            Vector3 a = After(through, node, reach), b = After(exit, node, reach);
             return b.x * a.z - b.z * a.x >= 0f;
         }
 

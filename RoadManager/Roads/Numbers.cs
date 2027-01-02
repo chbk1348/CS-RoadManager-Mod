@@ -118,7 +118,7 @@ namespace RoadManager.Roads
                 ushort first = seg, tail = w.Other(seg, node);
                 bool found = w.Ahead(ref seg, ref node, s.Goal);
                 f = found ? Fork(w, look, seg, node) : default;
-                f.Through ??= here;
+                if (!found || f.Exit != here) f.Through ??= here; // 노선이 출구로 빠져나가면 곧은 쪽은 비운 그대로
                 if (found) Name(ref f, w, Places.Of, seg, node, Places.Map);
                 else f.ThroughTo = Towns.First(w, Places.Of, tail, first, null, Places.Map);
             }
@@ -222,7 +222,7 @@ namespace RoadManager.Roads
                 {
                     ushort s = w.At(node, k);
                     var other = s == 0 || s == seg ? null : on(s);
-                    if (other != null && other != skip && (best == null || other.Kind < best.Kind)) best = other;
+                    if (other != null && other != skip && w.Leaves(s, node) && (best == null || other.Kind < best.Kind)) best = other;
                 }
                 if (best != null) return best;
                 seg = w.Next(node, seg);
@@ -397,11 +397,11 @@ namespace RoadManager.Roads
             return all;
         }
 
-        /// <summary>비었거나 보기 글 그대로인 칸(모두 자동 채우기에서 채울 칸).</summary>
+        /// <summary>빈 칸(모두 자동 채우기에서 채울 칸).</summary>
         internal static int Empty(Sign s)
         {
             var d = Faces.Defs(s.Kind);
-            int all = Untouched(s);
+            int all = 0;
             for (int i = 0; i < d.Length; i++)
             {
                 if ((Slots(s.Kind) >> i & 1) == 0) continue;

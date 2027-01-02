@@ -78,6 +78,8 @@ namespace RoadManager.Signs
         public static Sign Picked, Moving;
 
         static float changedAt = -1f;
+        /// <summary>고쳤는데 길 위의 판을 아직 다시 그리지 않은 것.</summary>
+        static Sign dirty;
 
         public static bool Open => tool != null && ToolsModifierControl.toolController != null && ToolsModifierControl.toolController.CurrentTool == tool;
 
@@ -124,6 +126,8 @@ namespace RoadManager.Signs
             suitFrom = null;
             suits.Clear();
             tool = null;
+            dirty = null;
+            Toast.Hide(); // '되돌리기'가 다음 도시에 일하지 않게
             LeaveLines();
             LeaveSet();
             LeaveFixture();
@@ -204,8 +208,10 @@ namespace RoadManager.Signs
             else if (s != null && tool.Row < s.To.Length)
             {
                 s.To[tool.Row] = new Dest { Set = true, At = at };
-                Numbers.Untie(s, tool.Row * (s.Text.Length / s.To.Length));
-                Places.Row(s, tool.Row, Places.Near(at, 400f));
+                int first = tool.Row * (s.Text.Length / s.To.Length);
+                bool auto = (s.Auto >> first + Faces.NameAt(s.Kind) & 1) != 0;
+                Numbers.Untie(s, first);
+                Places.Row(s, tool.Row, Places.Near(at, 400f), auto);
                 if (pane == Pane.List && Moving == null) Route.Again(s);
                 Changed();
             }
@@ -215,16 +221,17 @@ namespace RoadManager.Signs
         /// <summary>놓은 안내판을 고치기로. 새로 놓던 중이어도 바로 넘어감.</summary>
         public static void Pick(Sign s)
         {
+            Settle();
             listFrom = null; // 고치면 이름이 달라짐
             if (pane != Pane.List) Show(Pane.List);
             Picked = s;
             GUIUtility.keyboardControl = 0;
-            changedAt = 0f;
         }
 
         /// <summary>지금 자리에 놓음.</summary>
         public static void Put()
         {
+            Settle();
             var made = tool.Draft.Copy();
             var all = new List<Sign>(SignSave.All);
             if (Moving != null)
@@ -277,7 +284,7 @@ namespace RoadManager.Signs
             Talk.Tick();
             Leds.Tick();
             if (open && pane == Pane.Flow) Flows.Tick();
-            else Layer.Free();
+            else Flows.Pause();
             if (open && pane == Pane.List && Picked == null) Seek();
             GameUi(open);
             InputBlocker.Begin("RoadManager");
@@ -286,13 +293,21 @@ namespace RoadManager.Signs
                 InputBlocker.Add(menu);
                 if (panel.width > 0f) InputBlocker.Add(panel);
                 if (focused >= 0 && onRoad) InputBlocker.Add(box);
+                if (Toast.Bounds.width > 0f) InputBlocker.Add(Toast.Bounds); // '되돌리기'를 누를 때 그 밑의 지도까지 눌리지 않게
                 if (Input.GetKeyDown(KeyCode.Escape)) Back();
             }
             InputBlocker.End();
+            // 고치자마자 다른 판으로 넘어가거나 도구를 닫으면 바로
+            if (dirty != null && (!open || dirty != Current))
+            {
+                World.Free(dirty);
+                dirty = null;
+            }
             // 글을 다 쓸 때까지 잠깐 기다렸다 길 위의 판을 다시 그림
             if (open && changedAt >= 0f && Time.realtimeSinceStartup - changedAt > 0.3f)
             {
                 changedAt = -1f;
+                dirty = null;
                 var s = Current;
                 if (OnSet) Rewrite();
                 else if (s != null) World.Free(s);
@@ -501,10 +516,18 @@ namespace RoadManager.Signs
                 return;
             }
             Replace(s, made);
+            var filled = made.Copy();
             Toast.Show("길을 보고 채웠어요", ToastKind.Success, "되돌리기", null, () =>
             {
-                s.Off = made.Off; // 그 사이 켜고 끈 것은 그대로
-                Replace(made, s);
+                // 그 사이 옮기거나 켜고 끈 것은 그대로, 글 · 목적지를 고쳤으면 되돌리지 않음
+                if (Array.IndexOf(SignSave.All, made) < 0) return;
+                var back = made.Copy();
+                if (!back.Unfill(s, filled))
+                {
+                    Toast.Show("그 사이 글을 고쳐서 되돌리지 않았어요", ToastKind.Info);
+                    return;
+                }
+                Replace(made, back);
             });
         }
 
@@ -603,6 +626,7 @@ namespace RoadManager.Signs
             all[at] = made;
             SignSave.All = all;
             World.Free(s);
+            if (Moving == s) Moving = made; // 옮기는 중이면 놓을 때 둘이 되지 않게
             if (Picked == s) Picked = made; // 되돌리기를 누를 때는 다른 판을 고치고 있을 수 있음
             Route.Again(made);
         }
@@ -677,6 +701,7 @@ namespace RoadManager.Signs
         static void Changed()
         {
             changedAt = Time.realtimeSinceStartup;
+            dirty = Current;
             previewAt = 0f; // 미리보기는 바로 다시(옛 판에 새 글을 그리지 않게)
         }
 

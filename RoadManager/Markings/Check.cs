@@ -46,6 +46,9 @@ namespace RoadManager.Markings
             var back = MarkingSave.Unpack(MarkingSave.Pack(new[] { m }, raw), broken);
             if (back.Length != 1 || broken.Count != 1 || back[0].Node != 40000 || back[0].StopLine || !back[0].Japan || back[0].ArmMask != 0b10101 || (back[0].At - m.At).sqrMagnitude > 1e-5f) return "노면 표시 저장 왕복";
 
+            // 둘째 칸의 길을 철거하고 다시 열면 셋째가 둘째로 당겨짐
+            if (Marking.Closed(0b11111011, k => (ushort)(k == 1 || k > 3 ? 0 : k + 1)) != 0b11111101 || Marking.Closed(0b11111101, k => (ushort)(k == 1 || k > 3 ? 0 : k + 1)) != 0xFF) return "철거 뒤 진입로 칸";
+
             var old = new Marking { Node = 1, ArmMask = 5 };
             var made = new Marking { Node = 1 };
             var other = new Marking { Node = 2 };

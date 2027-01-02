@@ -325,8 +325,9 @@ namespace RoadManager.Signs
                 return new Panel { Plate = p, Width = wide, X = (from + to) * 0.5f, Y = Low, Z = -0.33f };
             }
             bool kor = s.Kind == Kind.KrGantry;
-            bool exit = kor ? f[9].Length > 0 : f[3].Length > 0 || f[5].Length > 0 || f[1].Length > 0;
-            bool through = kor ? f[3].Length > 0 : f[8].Length > 0 || f[10].Length > 0;
+            // 한국은 지명 없이 노선 번호만 적어도 보임
+            bool exit = kor ? f[9].Length > 0 || f[7].Length > 0 && f[8].Length > 0 : f[3].Length > 0 || f[5].Length > 0 || f[1].Length > 0;
+            bool through = kor ? f[3].Length > 0 || f[1].Length > 0 && f[2].Length > 0 : f[8].Length > 0 || f[10].Length > 0;
             // 갈라지는 쪽 = 바깥 차로 하나(차가 가는 쪽에서 기둥이 서는 쪽). 일본은 판이 넓어 묶음을 반으로
             int outer = !exit ? 0 : !through ? s.Lanes : kor ? 1 : Mathf.Max(1, s.Lanes / 2);
             float laneL = s.LaneL, laneR = s.LaneR;

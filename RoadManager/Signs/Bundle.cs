@@ -337,7 +337,8 @@ namespace RoadManager.Signs
             site.Map = Pick(site, form);
             var defs = Faces.Defs(s.Kind);
             var from = Faces.Defs(form.Kind);
-            s.Place = Places.Has(s.Kind) ? form.Place : 0;
+            int key = Places.Key(s.Kind);
+            s.Place = key >= 0 && site.Map[key] >= 0 ? form.Place : 0; // 이름판을 비우는 판(입구 세트의 갈림목)은 잇지 않음
             // 끈 것도 그대로. 같은 글이 이 판에서는 다른 스위치에 딸렸으면(번호 ↔ 노선 표시) 보일 글을 가리지 않게 풀고, 숨길 글은 비움
             s.Off = form.Off & Faces.Parts(s.Kind);
             for (int i = 0; i < defs.Length; i++)

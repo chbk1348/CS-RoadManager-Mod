@@ -66,7 +66,7 @@ namespace RoadManager.Fixtures
                 c[i].b = (byte)v[i];
                 c[i].a = 255;
             }
-            atlas = new Texture2D(w, h, TextureFormat.RGB24, false) { name = "시설물 재질", wrapMode = TextureWrapMode.Clamp };
+            atlas = new Texture2D(w, h, TextureFormat.RGBA32, false) { name = "시설물 재질", wrapMode = TextureWrapMode.Clamp };
             atlas.SetPixels32(c);
             atlas.Apply(false, true);
             skin = SignModel.Skin(atlas);

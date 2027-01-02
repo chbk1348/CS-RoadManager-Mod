@@ -147,7 +147,7 @@ namespace RoadManager.Roads
                             float d = (w.Pos(w.Head(m.Seg, m.ToEnd)) - p.At).sqrMagnitude;
                             if (d < min) { min = d; at = far; }
                         }
-                        on.Add(new KeyValuePair<float, Place>(at, p));
+                        on.Add(new KeyValuePair<float, Place>(main == l.There ? at : -at, p)); // 거꾸로 가는 길만 있으면 기점이 끝
                     }
                 on.Sort((a, b) => a.Key.CompareTo(b.Key));
                 for (int i = 0; i < on.Count; i++)

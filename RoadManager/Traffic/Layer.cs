@@ -52,10 +52,15 @@ namespace RoadManager.Traffic
                 m.SetVertices(At);
                 m.SetColors(Ink);
                 m.SetTriangles(Tris[0], 0);
+                Empty();
+                return m;
+            }
+
+            public void Empty()
+            {
                 At.Clear();
                 Ink.Clear();
                 foreach (var t in Tris) t.Clear();
-                return m;
             }
         }
 
@@ -153,6 +158,9 @@ namespace RoadManager.Traffic
         {
             t.Stamp = Flows.Stamp;
             t.Width = width;
+            // 앞 네모를 만들다 던졌으면 남아 있음
+            top.Empty();
+            deep.Empty();
             var net = Singleton<NetManager>.instance;
             var b = net.m_segments.m_buffer;
             bool left = Singleton<SimulationManager>.instance.m_metaData.m_invertTraffic == SimulationMetaData.MetaBool.True;

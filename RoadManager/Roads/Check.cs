@@ -127,11 +127,12 @@ namespace RoadManager.Roads
             var made = new Dictionary<ushort, uint>();
             var index = new Dictionary<ushort, uint>();
             bool off = false;
+            ushort plain = 0;
             int Go(params ushort[] on)
             {
                 var want = new Dictionary<ushort, string>();
                 foreach (ushort id in on) want[id] = "국도 3호선";
-                return Names.Apply(kept, want, off, id => names.TryGetValue(id, out string n) ? n : null, (id, n) => names[id] = n, id => new List<ushort> { (ushort)(id - 1), (ushort)(id + 1) },
+                return Names.Apply(kept, want, off, id => names.TryGetValue(id, out string n) ? n : null, (id, n) => names[id] = id == plain && n == "국도 3호선" ? "" : n, id => new List<ushort> { (ushort)(id - 1), (ushort)(id + 1) },
                     made, id => index.TryGetValue(id, out uint at) ? at : id, all => new List<ushort>(names.Keys).FindAll(id => all.Contains(names[id])));
             }
             if (Go(1, 2, 3, 4) != 3 || names[2] != "국도 3호선" || kept.ContainsKey(4)) return "도로 이름 붙이기";
@@ -143,6 +144,14 @@ namespace RoadManager.Roads
             Go(1);
             Go();
             if (names[1] != "국도 3호선") return "같은 이름을 지어 둔 길 " + names[1];
+            // 게임이 지은 이름이 노선 이름과 같으면 직접 지은 이름만 지워짐: 두 번 맞춰도 원래 이름으로
+            names[1] = "손으로";
+            plain = 1;
+            Go(1);
+            if (names[1] != "" || Go(1) != 0) return "게임 이름과 같은 노선 " + names[1];
+            Go();
+            plain = 0;
+            if (names[1] != "손으로") return "게임 이름과 같은 노선에서 빠진 길 " + names[1];
             // 옛길 2 를 쪼개 5 · 6 이 되고(우리 이름만 물려받음) 이름 없던 3 을 업그레이드해 9 가 됨
             names[1] = names[3] = "";
             names[2] = names[4] = "옛길";
@@ -152,6 +161,10 @@ namespace RoadManager.Roads
             Go(1, 5, 6, 3, 4);
             names.Remove(3);
             names[9] = "국도 3호선";
+            // 길을 다시 찾기 전에 먼저 되돌려도 업그레이드한 9 의 원래 이름 기록은 남음(지은 차례를 모르는, 막 연 도시)
+            made.Clear();
+            Names.Undo(kept, id => names.TryGetValue(id, out string n) ? n : null, (id, n) => names[id] = n);
+            if (names[1] != "" || names[5] != "옛길" || names[9] != "국도 3호선" || !kept.ContainsKey(3)) return "먼저 되돌리기 " + names[5];
             // 되돌려 두기: 새 번호까지 모두 원래대로, 다시 불러도 그대로
             off = true;
             Go(1, 5, 6, 9, 4);
@@ -191,7 +204,7 @@ namespace RoadManager.Roads
         /// </summary>
         static string Ways()
         {
-            var nodes = new NetNode[16];
+            var nodes = new NetNode[32];
             var segs = new NetSegment[32];
             var ways = new int[32];
             var lanes = new int[32];
@@ -270,6 +283,25 @@ namespace RoadManager.Roads
             // 노선이 연결로로 빠져나가면 곧은 쪽은 비움
             got = Numbers.Fork(w, s => s is 1 or 2 or 4 ? main : null, 2, 3);
             if (got.Through != null || got.Exit != main) return "빠져나가는 노선";
+            // 연결로 끝에서 들어오기만 하는 길의 노선은 안 봄
+            ways[27] = 2;
+            got = Numbers.Fork(w, On, 2, 3);
+            ways[27] = 1;
+            if (got.Exit != null) return "들어갈 수 없는 길의 노선";
+            // 본선이 뒤에서 왼쪽으로 크게 굽어도 왼쪽으로 빠지는 길은 왼쪽
+            At(24, 2000f, 0f); At(25, 2400f, 300f); At(26, 2100f, 20f);
+            Seg(28, 24, 25, 1, 3, true, 540f);
+            Seg(29, 24, 26, 1, 1, true, 102f);
+            segs[28].m_startDirection = Vector3.right;
+            segs[28].m_endDirection = Vector3.back;
+            if (w.Right(24, 28, 29)) return "뒤에서 굽는 본선의 나가는 쪽";
+            // 본선이 끝에서만 휘면 오른쪽으로 빠지는 길은 오른쪽
+            At(27, 3000f, 0f); At(28, 3120f, 4f); At(29, 3060f, -8f);
+            Seg(30, 27, 28, 1, 3, true, 120f);
+            Seg(31, 27, 29, 1, 1, true, 60f);
+            segs[30].m_startDirection = Vector3.right;
+            segs[30].m_endDirection = new Vector3(-0.6f, 0f, -0.8f);
+            if (!w.Right(27, 30, 31)) return "끝에서 휘는 본선의 나가는 쪽";
             got = Numbers.Cross(w, On, 11, 12);
             if (got.Through != road || got.Right != main || got.Fast != main || got.Left != null) return "교차로의 노선";
             // 손대지 않은 칸은 채우고, 손으로 적은 칸은 두고, 노선이 없는 길로 가면 비움
@@ -464,7 +496,24 @@ namespace RoadManager.Roads
                 if (Places.All.Length != 3 || Array.IndexOf(Places.All, ic) < 0 || !ic.Lost || jct.Lost || pa.Kind != PlaceKind.Sa || pa.Judged != PlaceKind.Pa || pa.At.x != 6100f) return "다시 찾기";
                 var back = PlaceSave.Unpack(PlaceSave.Pack(Places.All, 9), out int n);
                 var same = Array.Find(back, p => p.Id == ic.Id);
-                if (n != 9 || back.Length != 3 || same == null || same.No != "7" || same.Name != "가람" || same.Roman != "Garam" || !same.Edited || same.At != ic.At || !Array.Find(back, p => p.Id == pa.Id).Fixed) return "분기점 저장 왕복";
+                if (n != 9 || back.Length != 3 || same == null || same.No != "7" || same.Name != "가람" || same.Roman != "Garam" || !same.Edited || same.At != ic.At || Array.Find(back, p => p.Id == pa.Id) is not { Fixed: true, Kind: PlaceKind.Sa, Judged: PlaceKind.Pa }) return "분기점 저장 왕복";
+                // 숨긴 요금소는 다시 열어도 그 요금소
+                Places.All = PlaceSave.Unpack(PlaceSave.Pack(new[] { new Place { Id = 3, Kind = PlaceKind.Not, Judged = PlaceKind.Toll, Fixed = true } }, 9), out _);
+                Places.Match(Places.Group(new List<Gore> { At(PlaceKind.Toll, 50f) }));
+                if (Places.All.Length != 1 || Places.All[0].Id != 3 || Places.All[0].Kind != PlaceKind.Not || Places.All[0].Lost) return "숨긴 요금소";
+                Places.All = new[] { ic };
+                ic.Lost = false;
+                var miles = Sign.New(Kind.KrMiles);
+                Places.Row(miles, 0, ic);
+                if (miles.Text[0] != "가람" || miles.Text[1] != "Garam") return "이정표 줄 " + miles.Text[0];
+                miles.Text[1] = "Karam";
+                var far = new Place { Kind = PlaceKind.Ic, Name = "나루", Roman = "Naru" };
+                Places.Row(miles, 0, far);
+                if (miles.Text[1] != "Karam") return "로마자를 고친 줄을 덮음";
+                Places.Row(miles, 0, far, true);
+                if (miles.Text[1] != "Naru") return "저절로 채우던 줄";
+                ic.Lost = true;
+                if (Places.Near(ic.At, 100f, PlaceKind.Ic) != null || Places.Near(ic.At, 100f, lost: true) != ic) return "없어진 나들목";
                 jct.Name = "나루";
                 if (jct.Called(true) != "나루분기점" || jct.Called(false) != "나루JCT." || ic.Called(true) != "가람") return "적는 이름";
                 foreach (Kind k in Enum.GetValues(typeof(Kind)))
@@ -488,6 +537,13 @@ namespace RoadManager.Roads
                 if (stop.Spots != 1 || Rest(true, 0).Contains("휴게소")) return "종류를 바꾼 이름표";
                 var called = new Place { Kind = PlaceKind.Jct, Name = "오사카분기점" };
                 if (called.Called(true) != "오사카분기점" || Reading.Japanese(called.Called(false)) != "大阪JCT." || called.Read(false) != "Osaka") return "분기점의 일본어 이름 " + Reading.Japanese(called.Called(false));
+                // 일본 요금소 예고에만 요금소 이름
+                var booth = new Place { Id = 5, Kind = PlaceKind.Toll, Name = "오사카" };
+                Sign toll = Sign.New(Kind.JpToll), plain = Sign.New(Kind.KrToll);
+                if (!Places.Put(toll, booth, true, false) || Reading.Shown(toll)[0] != "大阪料金所" || toll.Text[1] != "Osaka TOLL GATE" || toll.Place != 5) return "일본 요금소 이름 " + Reading.Shown(toll)[0] + " " + toll.Text[1];
+                booth.Name = "大内料金所";
+                if (booth.Gate != "大内料金所") return "이미 붙은 料金所 " + booth.Gate;
+                if (Places.Put(plain, booth, true, false) || plain.Text[0] != "") return "한국 요금소 글";
                 var sign = Sign.New(Kind.KrGantry);
                 if (!Places.Put(sign, ic, true, false) || sign.Text[5] != "7" || sign.Text[6] != "가람" || sign.Place != ic.Id || Places.Put(sign, ic, true, false)) return "판에 이름 넣기";
                 if (Places.Put(sign, null, false, false) || !Places.Put(sign, null, true, false) || string.Join("", sign.Text) != "" || sign.Place != 0 || Places.Put(sign, null, true, false)) return "이름 비우기";

@@ -27,6 +27,8 @@ namespace RoadManager.Traffic
 
         /// <summary>칸 번호 = 구간 × 2 (+ 1 이면 끝 → 시작 쪽). cars = 그 칸에 늘 있는 차 수, ratio · speed 는 차 수를 곱해 둔 값.</summary>
         static float[] cars, ratio, speed, nowCars, nowRatio, nowSpeed;
+        /// <summary>칸마다 잰 도로의 지은 차례: 없앤 도로의 번호를 새 도로가 다시 쓰면 달라짐.</summary>
+        static uint[] built;
         /// <summary>값이 있는 칸 번호(cars 나 nowCars 가 0 이 아닌 것만). 칸이 수십만이라 섞을 때 이것만 봄.</summary>
         static readonly List<int> used = new();
         static int at;
@@ -58,6 +60,7 @@ namespace RoadManager.Traffic
         internal static void Clear()
         {
             cars = ratio = speed = nowCars = nowRatio = nowSpeed = null;
+            built = null;
             used.Clear();
             at = 0;
             since = 0;
@@ -66,10 +69,13 @@ namespace RoadManager.Traffic
             limit = null;
             asked = false;
             fails = 0;
+            missed = false;
         }
 
-        /// <summary>실패한 횟수. 도로를 고치는 순간과 겹친 한 번은 넘기고, 거듭되면 그만 잼.</summary>
+        /// <summary>거듭 실패한 횟수(탈 없이 한 바퀴를 돌면 0). 도로를 고치는 순간과 겹친 한 번은 넘기고, 거듭되면 그만 잼.</summary>
         static int fails;
+        /// <summary>이번 바퀴에서 실패함.</summary>
+        static bool missed;
         const int Give = 5;
 
         internal static void Tick()
@@ -90,6 +96,9 @@ namespace RoadManager.Traffic
                 if (at >= all.Length)
                 {
                     at = 0;
+                    if (!missed) fails = 0;
+                    missed = false;
+                    Forget(Singleton<NetManager>.instance.m_segments.m_buffer);
                     Blend((sim.m_currentFrameIndex - since) / 60f);
                     since = sim.m_currentFrameIndex;
                 }
@@ -103,18 +112,21 @@ namespace RoadManager.Traffic
             {
                 at++;
                 fails++;
+                missed = true;
                 CSModernLog.Exception(e, fails < Give ? "교통 재기 · 이 차는 넘김" : "교통 재기 · 이 도시에서는 그만 잼");
             }
         }
 
         static void Take(ref Vehicle v)
         {
-            if ((v.m_flags & (On | Skip)) != On || v.m_leadingVehicle != 0 || v.m_path == 0) return;
+            if ((v.m_flags & (On | Skip)) != On || v.m_leadingVehicle != 0) return;
+            uint path = v.m_path; // 읽는 사이 0 이 될 수 있음
+            if (path == 0) return;
             var info = v.Info;
             if (info == null || info.m_vehicleType != VehicleInfo.VehicleType.Car) return;
             // 255 = 아직 첫 자리를 안 잡음
             int index = v.m_pathPositionIndex == 255 ? 0 : v.m_pathPositionIndex >> 1;
-            if (!Singleton<PathManager>.instance.m_pathUnits.m_buffer[v.m_path].GetPosition(index, out var pos)) return;
+            if (!Singleton<PathManager>.instance.m_pathUnits.m_buffer[path].GetPosition(index, out var pos)) return;
             var net = Singleton<NetManager>.instance;
             ref var seg = ref net.m_segments.m_buffer[pos.m_segment];
             var road = seg.Info;
@@ -135,17 +147,37 @@ namespace RoadManager.Traffic
             // 회전 값이 0 인 차 에셋이나 튄 속도는 숫자가 아닌 값이 되고, 한 번 섞이면 평균이 끝까지 망가짐(그래서 거꾸로 견줌)
             if (!(free >= 0.1f) || !(go < 1000f)) return;
             int slot = Slot(pos.m_segment, (lane.m_finalDirection & NetInfo.Direction.Forward) != 0 == ((seg.m_flags & NetSegment.Flags.Invert) == 0));
-            Put(slot, Mathf.Min(1f, go / free), go * Kmh);
+            Put(slot, Mathf.Min(1f, go / free), go * Kmh, seg.m_buildIndex);
             sumCars += 1f;
             sumSpeed += go * Kmh;
         }
 
-        static void Put(int slot, float share, float kmh)
+        static void Put(int slot, float share, float kmh, uint index = 0)
         {
             if (nowCars[slot] == 0f && cars[slot] == 0f) used.Add(slot);
+            if (built[slot] != index)
+            {
+                // 없앤 도로의 번호를 새 도로가 씀
+                cars[slot] = ratio[slot] = speed[slot] = nowCars[slot] = nowRatio[slot] = nowSpeed[slot] = 0f;
+                built[slot] = index;
+            }
             nowCars[slot] += 1f;
             nowRatio[slot] += share;
             nowSpeed[slot] += kmh;
+        }
+
+        /// <summary>없앤 도로에서 잰 값을 버림(그 번호를 받은 새 도로가 막힌 것으로 보이지 않게).</summary>
+        static void Forget(NetSegment[] b)
+        {
+            for (int k = used.Count - 1; k >= 0; k--)
+            {
+                int i = used[k];
+                ref var s = ref b[i >> 1];
+                if ((s.m_flags & NetSegment.Flags.Created) != 0 && s.m_buildIndex == built[i]) continue;
+                cars[i] = ratio[i] = speed[i] = nowCars[i] = nowRatio[i] = nowSpeed[i] = 0f;
+                used[k] = used[used.Count - 1];
+                used.RemoveAt(used.Count - 1);
+            }
         }
 
         /// <summary>한 번 다 훑은 값을 섞음. dt = 지난 훑기부터 흐른 시간(초).</summary>
@@ -186,6 +218,19 @@ namespace RoadManager.Traffic
             int two = used.Count;
             for (int n = 0; n < 900; n++) Blend(1f);
             string bad = Mathf.Abs(all - 2f) > 0.05f || Mathf.Abs(share - 0.5f) > 0.01f || Mathf.Abs(kmh - 20f) > 0.1f || gone > 0.1f || two != 2 || used.Count != 0 || cars[3] != 0f ? "교통 재기 섞기 " + all + " " + share + " " + kmh + " " + gone + " " + two + " " + used.Count : null;
+            // 없앤 도로(구간 1)와 번호를 다시 쓴 도로(구간 2)의 값은 버리고 그대로인 것(구간 3)만 남음
+            var b = new NetSegment[5];
+            b[2].m_flags = b[3].m_flags = NetSegment.Flags.Created;
+            b[2].m_buildIndex = 9;
+            b[3].m_buildIndex = 7;
+            foreach (int slot in new[] { 2, 4, 6 }) Put(slot, 0.1f, 5f, 7);
+            Blend(20f);
+            Forget(b);
+            if (used.Count != 1 || cars[2] != 0f || cars[4] != 0f || cars[6] <= 0f) bad ??= "없앤 도로의 교통 " + used.Count;
+            b[3].m_buildIndex = 8;
+            Put(6, 1f, 50f, 8);
+            Forget(b);
+            if (used.Count != 1 || cars[6] != 0f || nowCars[6] != 1f) bad ??= "번호를 다시 쓴 도로의 첫 차 " + used.Count;
             Clear();
             return bad;
         }
@@ -193,6 +238,7 @@ namespace RoadManager.Traffic
         static void Room(int slots)
         {
             cars = new float[slots];
+            built = new uint[slots];
             ratio = new float[slots];
             speed = new float[slots];
             nowCars = new float[slots];

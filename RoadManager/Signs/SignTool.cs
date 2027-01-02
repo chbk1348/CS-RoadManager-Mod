@@ -59,7 +59,7 @@ namespace RoadManager.Signs
             if (cam == null) return;
             // 끄는 동안에는 창 위로 지나가도 이어짐
             if (Editor.Drag(cam)) return;
-            if (InputBlocker.BlocksMap(m_toolController.IsInsideUI) || GUIUtility.hotControl != 0 || CSModernUX.Draw.Holding)
+            if (InputBlocker.BlocksMap(m_toolController.IsInsideUI) || GUIUtility.hotControl != 0 || CSModernUX.Draw.Holding || Select.AnyOpen)
             {
                 Editor.OffDial();
                 return;
@@ -482,6 +482,7 @@ namespace RoadManager.Signs
                     s.At = mid;
                     s.Yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
                     s.FootL = s.ShelfL = s.ShelfR = 0f;
+                    s.Left = s.ExitLeft = Vector3.Dot(hit - mid, new Vector3(dir.z, 0f, -dir.x)) < 0f; // 앞서 짚은 갈림목의 좌우가 남지 않게
                 }
                 var ahead = Quaternion.Euler(0f, s.Yaw, 0f) * Vector3.forward * 5f;
                 edgeA = s.At - ahead;

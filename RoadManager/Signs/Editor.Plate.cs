@@ -85,6 +85,24 @@ namespace RoadManager.Signs
             opening = onRoad = choosing = false;
         }
 
+        /// <summary>지도를 누르면 도구가 글 칸보다 먼저 일함: 조합 중인 글을 넣고 닫음.</summary>
+        static void Settle()
+        {
+            if (focused < 0 || typeOf == null) return;
+            string was = typeOf.Text[focused], now = Live(was);
+            int most = Most(Faces.Defs(typeOf.Kind)[focused].Type);
+            if (now.Length > most) now = now.Substring(0, most);
+            if (now != was)
+            {
+                Write(typeOf, focused, was, now);
+                Input.imeCompositionMode = IMECompositionMode.Off; // 남은 조합이 다음 칸으로 새지 않게
+            }
+            StopTyping();
+            GUIUtility.keyboardControl = 0;
+        }
+
+        static int Most(Field f) => f == Field.Number ? 4 : f == Field.Roman ? 32 : 20;
+
         static TextEditor Typer => opening || focused < 0 ? null : GUIUtility.QueryStateObject(typeof(TextEditor), typeId) as TextEditor;
 
         /// <summary>조합 중인 글까지 넣은 글.</summary>
@@ -140,7 +158,7 @@ namespace RoadManager.Signs
             Color ink = GUI.contentColor, caret = GUI.skin.settings.cursorColor, pick = GUI.skin.settings.selectionColor;
             GUI.contentColor = GUI.skin.settings.cursorColor = GUI.skin.settings.selectionColor = Color.clear;
             GUI.SetNextControlName(name);
-            string now = Draw.Field(at, was, Ux.FontBody, d[focused].Type == Field.Number ? 4 : d[focused].Type == Field.Roman ? 32 : 20);
+            string now = Draw.Field(at, was, Ux.FontBody, Most(d[focused].Type));
             GUI.contentColor = ink;
             GUI.skin.settings.cursorColor = caret;
             GUI.skin.settings.selectionColor = pick;
@@ -196,10 +214,11 @@ namespace RoadManager.Signs
         static void After(int step)
         {
             var all = new List<int>();
+            var d = Faces.Defs(typeOf.Kind);
             for (int f = 0; f < faces.Length; f++)
                 for (int i = 0; i < 32; i++)
                     foreach (var spots in faces[f].Spots)
-                        if (spots.ContainsKey(i) && faces[f].Field(i) >= 0 && !all.Exists(k => k % 100 == faces[f].Field(i))) all.Add(f * 100 + faces[f].Field(i));
+                        if (spots.ContainsKey(i) && faces[f].Field(i) >= 0 && Typed(d[faces[f].Field(i)].Type) && !all.Exists(k => k % 100 == faces[f].Field(i))) all.Add(f * 100 + faces[f].Field(i));
             if (all.Count == 0) return;
             int at = all.FindIndex(k => k % 100 == focused), to = all[((at < 0 ? 0 : at + step) + all.Count) % all.Count];
             next = to % 100;

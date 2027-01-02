@@ -335,6 +335,7 @@ namespace RoadManager.Signs
             shown = nothing;
             shownOf = null;
             loaded = false;
+            fails = 0;
             scan = 0;
             sum = last = 0;
             roads = -1;
@@ -342,14 +343,15 @@ namespace RoadManager.Signs
         }
 
         static bool loaded;
+        static int fails;
         static int scan;
         static uint sum, last;
 
-        /// <summary>수는 그대로인데 도로만 바뀐 것(업그레이드 · 방향 뒤집기)을 알아봄: 구간을 조금씩 훑어 한 바퀴의 합을 견줌.</summary>
+        /// <summary>수는 그대로인데 도로만 바뀐 것(업그레이드 · 방향 뒤집기 · 교차로 옮기기)을 알아봄: 구간을 조금씩 훑어 한 바퀴의 합을 견줌.</summary>
         static bool Swapped(NetSegment[] b)
         {
             for (int end = Mathf.Min(b.Length, scan + 1024); scan < end; scan++)
-                if ((b[scan].m_flags & NetSegment.Flags.Created) != 0) sum += (uint)(scan + 1) * (b[scan].m_infoIndex * 2u + ((b[scan].m_flags & NetSegment.Flags.Invert) != 0 ? 2u : 1u));
+                if ((b[scan].m_flags & NetSegment.Flags.Created) != 0) sum += (uint)(scan + 1) * (b[scan].m_infoIndex * 2u + ((b[scan].m_flags & NetSegment.Flags.Invert) != 0 ? 2u : 1u) + (uint)b[scan].m_averageLength * 524309u);
             if (scan < b.Length) return false;
             bool other = last != 0 && last != sum;
             last = sum;
@@ -390,8 +392,11 @@ namespace RoadManager.Signs
             }
             catch (Exception e)
             {
+                int times = fails + 1;
                 Clear();
                 loaded = true; // 되풀이하지 않게
+                fails = times;
+                if (times < 5) changedAt = Time.realtimeSinceStartup; // 도로를 고치는 순간과 겹쳤을 수 있음: 잠깐 뒤 모두 다시
                 CSModernLog.Exception(e, "안내판 거리 재기 · 적힌 거리를 그대로 둠");
             }
         }

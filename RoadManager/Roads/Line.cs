@@ -227,6 +227,11 @@ namespace RoadManager.Roads
                     Fresh = false;
                     SolveAll();
                 }
+                if (Names.Renamed)
+                {
+                    Names.Renamed = false;
+                    Numbers.Sync();
+                }
                 if (finder == null && jobs.Count > 0) finder = new Finder(jobs[0]);
                 if (finder != null)
                 {
@@ -317,7 +322,7 @@ namespace RoadManager.Roads
                     whole = null;
                 }
                 var all = Lines.All;
-                if (all.Length > 0 || Names.Kept.Count > 0) serializableDataManager.SaveData(Key, Packed(all));
+                if (all.Length > 0 || Names.Kept.Count > 0 || Names.Off) serializableDataManager.SaveData(Key, Packed(all));
                 else serializableDataManager.EraseData(Key);
             }
             catch (Exception e)

@@ -787,7 +787,7 @@ namespace RoadManager.Signs
             float w = lanes == 1 ? 250f : lanes == 2 ? 360f : lanes * 200f;
             return Board(w, 204f, KrGreen, 99f, 8f, p =>
             {
-                float x = w * 0.5f, big = lanes < 3 ? 66f : 72f, mx = x - (lanes < 3 ? 44f : 96f), my = lanes < 3 ? 82f : 86f, h = KrMark(f, 1, big);
+                float x = w * 0.5f, big = lanes < 3 ? 66f : 72f, mx = f[3].Length + f[4].Length == 0 ? x : x - (lanes < 3 ? 44f : 96f), my = lanes < 3 ? 82f : 86f, h = KrMark(f, 1, big);
                 KrRoute(p, f, 1, 2, mx, my, h);
                 KrSide(p, f, 0, mx, my, big);
                 bool mark = Marked(f, 1, 0);

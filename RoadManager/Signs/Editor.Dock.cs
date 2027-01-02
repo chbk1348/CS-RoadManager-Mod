@@ -154,6 +154,8 @@ namespace RoadManager.Signs
                     s.Text = made.Text;
                     s.Link = made.Link;
                     s.Off = made.Off;
+                    s.Auto = made.Auto;
+                    s.Place = made.Place;
                     Changed();
                 }
             }
@@ -313,14 +315,25 @@ namespace RoadManager.Signs
             {
                 if (!whole && g != group) continue;
                 float lw = Label(g);
-                if (Draw.Repaint) Draw.Text(new Rect(x, r.y, lw, r.height), g, Ux.FontBody, Pal.InkTxt, true);
+                if (!whole)
+                {
+                    // 글 칸이 없는 묶음은 글자를 눌러 고를 수 없으므로 묶음 이름을 눌러 차례로 넘김
+                    lw += Ux.Step24;
+                    if (Button.Paint(new Rect(x, r.y, lw - Gap, r.height), g, Tone.Neutral, default, default, tip: "다음 묶음")) group = groups[(groups.IndexOf(g) + 1) % groups.Count];
+                }
+                else if (Draw.Repaint) Draw.Text(new Rect(x, r.y, lw, r.height), g, Ux.FontBody, Pal.InkTxt, true);
                 x += lw;
                 for (int i = 0; i < d.Length; i++)
                 {
                     float wide = Main(d[i]) == g ? Wide(s, d, i, kor) : 0f;
                     if (wide <= 0f) continue;
-                    if (r.xMax - bw - Gap - x < Mathf.Min(wide, 88f)) break; // 좁은 화면
-                    Option(s, d, i, new Rect(x, r.y, Mathf.Min(wide, r.xMax - bw - Gap - x), r.height), kor);
+                    float free = r.xMax - bw - Gap - x, rest = 0f;
+                    if (free < Mathf.Min(wide, 88f)) break; // 좁은 화면
+                    // 뒤에 올 것의 자리를 남기려 노선 고르는 칸을 먼저 줄임
+                    for (int k = i + 1; k < d.Length; k++)
+                        if (Main(d[k]) == g && Wide(s, d, k, kor) is > 0f and var need) rest += Mathf.Min(need, 88f) + Gap;
+                    if (d[i].Type == Field.Route && free - rest < wide) wide = free - rest < 168f + Gap + 64f ? 168f : free - rest;
+                    Option(s, d, i, new Rect(x, r.y, Mathf.Min(wide, free), r.height), kor);
                     x += wide + Gap;
                 }
                 x += Ux.Step16;

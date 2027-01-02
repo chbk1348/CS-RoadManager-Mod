@@ -57,6 +57,13 @@ namespace RoadManager.Traffic
         /// <summary>정체 구간 길이(m, 방향마다 셈)와 전체 도로에서 차지하는 몫.</summary>
         internal static float JamLength, JamShare;
 
+        /// <summary>상황판을 닫음: 정리하던 것은 버림(다시 열 때 그 사이 없앤 도로가 섞이지 않게).</summary>
+        internal static void Pause()
+        {
+            Layer.Free();
+            at = -1;
+        }
+
         internal static void Clear()
         {
             state = next = null;
@@ -272,16 +279,15 @@ namespace RoadManager.Traffic
 
         static LineFlow[] Split()
         {
-            var b = Singleton<NetManager>.instance.m_segments.m_buffer;
             var all = new List<LineFlow>();
             foreach (var l in Lines.All)
             {
                 var f = new LineFlow { Line = l };
                 foreach (var p in new[] { l.There, l.Back })
-                    foreach (var s in p.Steps)
+                    for (int i = 0; i < p.Steps.Length; i++)
                     {
-                        float len = b[s.Seg].m_averageLength;
-                        var now = State(Speeds.Slot(s.Seg, s.ToEnd));
+                        float len = p.Lengths[i]; // 구간의 일부만 지나기도 함
+                        var now = State(Speeds.Slot(p.Steps[i].Seg, p.Steps[i].ToEnd));
                         f.Total += len;
                         if (now == Flow.Jam) f.Jam += len;
                         else if (now == Flow.Slow) f.Slow += len;

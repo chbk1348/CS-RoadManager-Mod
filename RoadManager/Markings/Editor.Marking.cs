@@ -18,7 +18,7 @@ namespace RoadManager.Signs
         static int markHoverArm = -1;
         static List<Arm> markArms = new();
         static Marking[] countedMarks;
-        static float countedAt;
+        static float countedAt, armsAt;
         static string activeMarks, lostMarks;
 
         internal static bool OnMarking => Open && pane == Pane.Marking;
@@ -65,6 +65,7 @@ namespace RoadManager.Signs
         {
             markPick = m;
             markHoverArm = -1;
+            armsAt = Time.realtimeSinceStartup;
             markArms = m != null ? Paint.Arms(m.Node) : new List<Arm>();
         }
 
@@ -187,6 +188,7 @@ namespace RoadManager.Signs
             Line(w);
             if (picked)
             {
+                if (Draw.Repaint && Time.realtimeSinceStartup - armsAt >= 1f) SelectMarking(m); // 고르는 사이 길이 바뀌었을 수 있음
                 markHoverArm = -1;
                 if (markArms.Count > 0)
                 {

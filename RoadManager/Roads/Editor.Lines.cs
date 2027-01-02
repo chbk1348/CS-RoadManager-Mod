@@ -166,22 +166,32 @@ namespace RoadManager.Signs
             chosen = null;
             // 안내판의 글은 남고 연결만 끊음
             var tied = new List<KeyValuePair<Sign, int>>();
+            var texts = new List<string>();
+            string Of(Sign s, int i) => string.Join("\n", s.Text, i, Mathf.Max(1, Links.Slot(Faces.Defs(s.Kind), i)));
             foreach (var s in SignSave.All)
                 for (int i = 0; i < s.Link.Length; i++)
                     if (s.Link[i] == l.Id)
                     {
                         s.Link[i] = 0;
                         tied.Add(new KeyValuePair<Sign, int>(s, i));
+                        texts.Add(Of(s, i));
                     }
             foreach (var f in forms)
                 for (int i = 0; f != null && i < f.Link.Length; i++)
-                    if (f.Link[i] == l.Id) f.Link[i] = 0;
+                    if (f.Link[i] == l.Id)
+                    {
+                        f.Link[i] = 0;
+                        tied.Add(new KeyValuePair<Sign, int>(f, i));
+                        texts.Add(Of(f, i));
+                    }
             Toast.Show("노선을 지웠어요", ToastKind.Info, "되돌리기", null, () =>
             {
                 var back = new List<Line>(Lines.All);
                 back.Insert(Mathf.Clamp(at, 0, back.Count), l);
                 Lines.All = back.ToArray();
-                foreach (var t in tied) t.Key.Link[t.Value] = l.Id;
+                // 그 사이 다른 노선을 잇거나 손으로 고친 칸은 그대로 둠
+                for (int k = 0; k < tied.Count; k++)
+                    if (tied[k].Key.Link[tied[k].Value] == 0 && Of(tied[k].Key, tied[k].Value) == texts[k]) tied[k].Key.Link[tied[k].Value] = l.Id;
                 Lines.Solve(l);
                 Lines.Changed();
             });

@@ -81,7 +81,7 @@ namespace RoadManager.Signs
             GUIUtility.keyboardControl = 0;
             if (!adding)
             {
-                place = Places.Near(hit, 500f) ?? place;
+                place = Places.Near(hit, 500f, lost: true) ?? place;
                 return;
             }
             if (seg == 0)

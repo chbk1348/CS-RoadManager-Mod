@@ -81,6 +81,17 @@ namespace RoadManager.Roads
             }
         }
 
+        /// <summary>일본 요금소 예고에 적는 이름과 로마자(예: 大阪料金所 · Osaka TOLL GATE). 나들목에서 따온 이름이면 IC 를 뺌.</summary>
+        public string Gate => Name.Trim().Length == 0 ? "" : Bare(Name) + (Reading.Korean(Bare(Name)) ? " 料金所" : "料金所");
+        public string GateRoman
+        {
+            get
+            {
+                string r = Bare(Read(false));
+                return r.Length == 0 || r.EndsWith("GATE", StringComparison.OrdinalIgnoreCase) ? r : r + " TOLL GATE";
+            }
+        }
+
         /// <summary>안내판에 적는 로마자: 비워 두었으면 이름을 읽은 것.</summary>
         public string Read(bool korean) => Roman.Trim().Length > 0 ? Roman.Trim() : Reading.Roman(Name, korean);
 
@@ -146,7 +157,8 @@ namespace RoadManager.Roads
         public void Write(BinaryWriter w)
         {
             w.Write(Id);
-            w.Write((byte)Kind);
+            // 손으로 바꾼 종류면 윗자리에 길로 본 판정도(요금소를 숨겨도 다시 열 때 그 요금소인 줄 알게)
+            w.Write((byte)((int)Kind | (Kind != Judged ? (int)Judged + 1 << 4 : 0)));
             w.Write(Fixed);
             w.Write(Added);
             w.Write(Edited);
@@ -156,10 +168,10 @@ namespace RoadManager.Roads
 
         public static Place Read(BinaryReader r)
         {
-            var p = new Place { Id = r.ReadInt32(), Kind = (PlaceKind)r.ReadByte(), Fixed = r.ReadBoolean(), Added = r.ReadBoolean(), Edited = r.ReadBoolean(), No = r.ReadString(), Name = r.ReadString(), Roman = r.ReadString(), At = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) };
+            int id = r.ReadInt32(), kind = r.ReadByte();
+            var p = new Place { Id = id, Kind = (PlaceKind)(kind & 15), Judged = (PlaceKind)(kind > 15 ? (kind >> 4) - 1 : kind), Fixed = r.ReadBoolean(), Added = r.ReadBoolean(), Edited = r.ReadBoolean(), No = r.ReadString(), Name = r.ReadString(), Roman = r.ReadString(), At = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) };
             float sum = p.At.x + p.At.y + p.At.z;
-            if (p.Kind > PlaceKind.Not || float.IsNaN(sum) || float.IsInfinity(sum)) throw new InvalidDataException("분기점 자료가 이상함");
-            p.Judged = p.Kind;
+            if (p.Kind > PlaceKind.Not || p.Judged > PlaceKind.Not || float.IsNaN(sum) || float.IsInfinity(sum)) throw new InvalidDataException("분기점 자료가 이상함");
             return p;
         }
     }
@@ -230,13 +242,13 @@ namespace RoadManager.Roads
 
         static Place Shown(Place p) => p == null || p.Kind == PlaceKind.Not ? null : p;
 
-        /// <summary>가까운 곳(only = 이 종류만). 휴게소처럼 상 · 하행 자리가 따로 있는 곳은 모든 자리까지 잼.</summary>
-        internal static Place Near(Vector3 at, float reach, PlaceKind? only = null)
+        /// <summary>가까운 곳(only = 이 종류만, lost = 길에서 못 찾은 것까지). 휴게소처럼 상 · 하행 자리가 따로 있는 곳은 모든 자리까지 잼.</summary>
+        internal static Place Near(Vector3 at, float reach, PlaceKind? only = null, bool lost = false)
         {
             Place best = null;
             foreach (var p in All)
             {
-                if (p.Kind == PlaceKind.Not || only != null && p.Kind != only) continue;
+                if (p.Kind == PlaceKind.Not || p.Lost && !lost || only != null && p.Kind != only) continue;
                 float d = SignTool.Flat(p.At, at);
                 for (int i = 0; i < p.Spots; i++)
                     if (p.Spot(i, out var sp, out _)) d = Mathf.Min(d, SignTool.Flat(sp, at));
@@ -546,7 +558,8 @@ namespace RoadManager.Roads
                 case Kind.KrOut: no = 0; break;
                 case Kind.JpGantry: case Kind.JpExitPole: case Kind.JpTwin: no = 12; name = 13; roman = 14; break;
                 case Kind.JpAhead: name = 12; roman = 13; break;
-                case Kind.KrRest: case Kind.JpRest: name = 0; roman = 1; break;
+                // 한국 요금소 예고는 규정 글이 '요금내는곳'이라 이름을 넣지 않음
+                case Kind.KrRest: case Kind.JpRest: case Kind.JpToll: name = 0; roman = 1; break;
                 case Kind.JpEnter: no = 3; name = 4; roman = 5; break;
                 case Kind.KrExitSet: no = 0; name = 1; break;
                 case Kind.JpExitSet: case Kind.JpGateSet: no = 0; name = 1; roman = 2; break;
@@ -674,6 +687,12 @@ namespace RoadManager.Roads
                 any = true;
             }
             Set(no, p.No.Trim());
+            if (s.Kind == Kind.JpToll)
+            {
+                Set(name, p.Gate);
+                Set(roman, p.GateRoman);
+                return any;
+            }
             Set(name, Faces.Rest(s.Kind) ? p.Name.Trim() : p.Called(Faces.Korean(s.Kind)));
             Set(roman, p.Read(Faces.Korean(s.Kind)));
             return any;
@@ -707,16 +726,17 @@ namespace RoadManager.Roads
             return n;
         }
 
-        /// <summary>이정표의 이 줄에 고른 곳의 번호와 이름을 넣음. 손으로 적은 줄은 둠.</summary>
-        internal static void Row(Sign s, int row, Place p)
+        /// <summary>이정표의 이 줄에 고른 곳의 번호와 이름을 넣음. 손으로 적은 줄은 둠(auto = 저절로 채우던 줄).</summary>
+        internal static void Row(Sign s, int row, Place p, bool auto = false)
         {
             if (!Faces.Miles(s.Kind) || p == null || p.Name.Trim().Length == 0) return;
             bool kor = Faces.Korean(s.Kind);
             var d = Faces.Defs(s.Kind);
             int size = d.Length / s.To.Length, name = row * size + Faces.NameAt(s.Kind);
             string now = s.Text[name];
-            bool ours = now.Length == 0 || now == d[name].Default;
-            foreach (var o in All) ours |= now == o.Called(kor);
+            bool ours = auto || now.Length == 0 || now == d[name].Default;
+            // 이름은 그곳 것이어도 로마자나 번호를 고쳤으면 손으로 적은 줄
+            foreach (var o in All) ours |= now == o.Called(kor) && s.Text[name + 1] == o.Read(kor) && (kor || s.Text[name - 3] == o.No.Trim());
             if (!ours) return;
             s.Text[name] = p.Called(kor);
             s.Text[name + 1] = p.Read(kor);
@@ -825,7 +845,8 @@ namespace RoadManager.Roads
                     whole = null;
                 }
                 var all = Places.All;
-                if (all.Length > 0) serializableDataManager.SaveData(Key, Pack(all, Places.Next));
+                // 지운 곳의 번호가 안내판에 남아 있을 수 있어, 다 지웠어도 다음 번호는 이어 감
+                if (all.Length > 0 || Places.Next > 1) serializableDataManager.SaveData(Key, Pack(all, Places.Next));
                 else serializableDataManager.EraseData(Key);
             }
             catch (Exception e)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using ColossalFramework;
 using CSModernUX;
 using ICities;
 using UnityEngine;
@@ -36,7 +37,20 @@ namespace RoadManager.Markings
             return m;
         }
 
-        public void Write(BinaryWriter w)
+        /// <summary>세이브를 다시 열면 교차로의 빈 칸이 없어지고 길이 앞으로 당겨짐: 끈 길이 다른 길로 바뀌지 않게 칸을 미리 당긴 것. 빈 칸은 켠 것으로.</summary>
+        internal static byte Closed(byte mask, Func<int, ushort> at)
+        {
+            int made = 0xFF, next = 0;
+            for (int k = 0; k < 8; k++)
+            {
+                if (at(k) == 0) continue;
+                if ((mask & 1 << k) == 0) made &= ~(1 << next);
+                next++;
+            }
+            return (byte)made;
+        }
+
+        public void Write(BinaryWriter w, byte mask)
         {
             w.Write((uint)Node);
             w.Write(At.x);
@@ -44,7 +58,7 @@ namespace RoadManager.Markings
             w.Write(At.z);
             byte flags = (byte)((Crosswalk ? 1 : 0) | (StopLine ? 2 : 0) | (Japan ? 4 : 0));
             w.Write(flags);
-            w.Write(ArmMask);
+            w.Write(mask);
         }
 
         public static Marking Read(BinaryReader r)
@@ -164,7 +178,8 @@ namespace RoadManager.Markings
                     whole = null;
                 }
                 var all = All;
-                if (all.Length + unread.Count > 0) serializableDataManager.SaveData(Key, Pack(all, unread));
+                var nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
+                if (all.Length + unread.Count > 0) serializableDataManager.SaveData(Key, Pack(all, unread, m => Paint.Alive(m) ? Marking.Closed(m.ArmMask, k => nodes[m.Node].GetSegment(k)) : m.ArmMask));
                 else serializableDataManager.EraseData(Key);
             }
             catch (Exception e)
@@ -173,7 +188,7 @@ namespace RoadManager.Markings
             }
         }
 
-        internal static byte[] Pack(Marking[] all, List<byte[]> raw)
+        internal static byte[] Pack(Marking[] all, List<byte[]> raw, Func<Marking, byte> mask = null)
         {
             using var ms = new MemoryStream();
             var w = new BinaryWriter(ms);
@@ -183,7 +198,7 @@ namespace RoadManager.Markings
             foreach (var m in all)
             {
                 using var one = new MemoryStream();
-                m.Write(new BinaryWriter(one));
+                m.Write(new BinaryWriter(one), mask == null ? m.ArmMask : mask(m));
                 w.Write((int)one.Length);
                 w.Write(one.GetBuffer(), 0, (int)one.Length);
             }

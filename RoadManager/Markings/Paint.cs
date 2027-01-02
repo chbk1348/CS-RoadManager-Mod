@@ -201,6 +201,7 @@ namespace RoadManager.Markings
             ref var nd = ref net.m_nodes.m_buffer[m.Node];
             ulong h = 14695981039346656037UL;
             void Mix(ulong v) { h ^= v; h *= 1099511628211UL; }
+            void All(Vector3 v) { Mix((ulong)(int)v.x); Mix((ulong)(int)v.y); Mix((ulong)(int)v.z); }
             Mix(m.Crosswalk ? 1UL : 0UL);
             Mix(m.StopLine ? 2UL : 0UL);
             Mix(m.Japan ? 4UL : 0UL);
@@ -217,6 +218,11 @@ namespace RoadManager.Markings
                 Mix((ulong)(seg.Info?.m_prefabDataIndex ?? 0));
                 Mix((ulong)(seg.m_flags & (NetSegment.Flags.Invert | NetSegment.Flags.StopAll)));
                 Mix((ulong)(int)(seg.m_averageLength * 4f));
+                // 끝선은 두 끝의 방향과 건너편 자리로 정해짐(길이가 그대로인 채 옮긴 길)
+                var far = net.m_nodes.m_buffer[seg.m_startNode == m.Node ? seg.m_endNode : seg.m_startNode].m_position;
+                All(far * 10f);
+                All(seg.m_startDirection * 100f);
+                All(seg.m_endDirection * 100f);
             }
             return h;
         }
@@ -302,8 +308,8 @@ namespace RoadManager.Markings
                     Vector3 p;
                     if (along >= 0f)
                     {
-                        float t = Mathf.Clamp01(along / segLen);
-                        p = Vector3.Lerp(negBz.Position(t), posBz.Position(t), u);
+                        // 곡선의 t 는 거리에 고르지 않아(끝 가까이는 절반쯤) 거리로 나아감
+                        p = Vector3.Lerp(negBz.Position(negBz.Travel(0f, along)), posBz.Position(posBz.Travel(0f, along)), u);
                     }
                     else
                     {
@@ -412,7 +418,7 @@ namespace RoadManager.Markings
                 c[i].b = 232;
                 c[i].a = 255;
             }
-            tex = new Texture2D(4, 4, TextureFormat.RGB24, false) { name = "노면 표시 페인트", wrapMode = TextureWrapMode.Clamp };
+            tex = new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = "노면 표시 페인트", wrapMode = TextureWrapMode.Clamp };
             tex.SetPixels32(c);
             tex.Apply(false, true);
             skin = SignModel.Skin(tex);
@@ -435,20 +441,24 @@ namespace RoadManager.Markings
             }
 
             int left = PerFrame;
-            foreach (var m in all)
+            var nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
+            for (int i = 0; i < all.Length; i++)
             {
+                var m = all[i];
                 float d = (m.At - eye).magnitude;
                 if (d > DrawAt && m.Mesh == null) continue;
                 ulong sig = 0;
                 try
                 {
-                    if (d > DropAt || !Alive(m))
+                    // 다 만든 것은 열여섯 프레임에 한 번만 길을 살핌(교차로가 많은 도시)
+                    bool look = !m.Built || (Time.frameCount + i) % 16 == 0 || (nodes[m.Node].m_position - m.At).sqrMagnitude > 0.01f; // 끌려 가는 교차로는 놓치지 않게 바로
+                    if (d > DropAt || look && !Alive(m))
                     {
                         if (m.Mesh != null) Free(m);
                         continue;
                     }
                     if (d > DrawAt) continue;
-                    sig = Signature(m);
+                    sig = look ? Signature(m) : m.Sig;
                     if ((!m.Built || m.Sig != sig) && left > 0)
                     {
                         left--;

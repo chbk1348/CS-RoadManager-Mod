@@ -229,8 +229,9 @@ namespace RoadManager.Signs
         public void Write(BinaryWriter w)
         {
             w.Write((byte)Kind);
-            w.Write((byte)Text.Length);
-            foreach (string t in Text) w.Write(t);
+            var text = Text; // 저장 중에 화면에서 칸 수를 늘려도 센 수와 적는 수가 같게
+            w.Write((byte)text.Length);
+            foreach (string t in text) w.Write(t);
             w.Write(Blue);
             w.Write(Distance);
             w.Write(At.x); w.Write(At.y); w.Write(At.z);
@@ -275,6 +276,12 @@ namespace RoadManager.Signs
             // 일본 이정표에 노선 이름이 생기기 전: 한 줄이 번호 · 지명 · 로마자 · 목적지 넷이던 것을 여섯 칸 자리로
             bool old = s.Kind == Kind.JpMiles && n == 12;
             int At(int i) => !old ? i : i / 4 * 6 + (i % 4 == 0 ? 0 : i % 4 + 2);
+            // 기둥 양쪽에서 바꾼 판은 안 보이는 뒤 칸의 글도 지님(Restand)
+            if (s.Kind is Kind.KrGantry or Kind.KrExitPole && n == Faces.Defs(Kind.KrTwin).Length)
+            {
+                s.Restand(Kind.KrTwin);
+                s.Kind = (Kind)k;
+            }
             for (int i = 0; old && i < s.Text.Length; i++) s.Text[i] = ""; // 노선 이름 칸에 보기 글이 남지 않게
             for (int i = 0; i < n; i++)
             {
@@ -432,7 +439,7 @@ namespace RoadManager.Signs
         internal static void Aside(ISerializableData to, string key, byte[] data)
         {
             string name = key + ".Unread";
-            for (int i = 2; i < 10 && to.LoadData(name) != null; i++) name = key + ".Unread" + i;
+            for (int i = 2; to.LoadData(name) != null; i++) name = key + ".Unread" + i;
             to.SaveData(name, data);
         }
 
