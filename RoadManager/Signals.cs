@@ -24,7 +24,7 @@ namespace RoadManager
             public Vector3 At;
         }
 
-        /// <summary>신호등이 교차로(구간 끝)에서 물러나도 되는 거리(m, 횡단보도 바로 뒤). 이보다 멀리 둔 에셋은 여기로 당김.</summary>
+        /// <summary>기둥이 여럿인 쪽에서 뒤의 것이 정지선(구간 끝)에서 물러나도 되는 거리(m). 맨 앞의 것은 정지선 옆에 둠.</summary>
         const float Back = 4f;
 
         /// <summary>자세한 모델을 그리는 거리의 상한(m). 삼각형이 1만 개쯤이라 게임 기본(보이는 거리의 1/4)보다 멀어지지 않게.</summary>
@@ -89,41 +89,56 @@ namespace RoadManager
                 foreach (var lane in info.m_lanes)
                 {
                     if (lane?.m_laneProps?.m_props == null) continue;
+                    // 시작 쪽 · 끝 쪽에서 가장 앞에 선 신호등까지의 거리
+                    float start = float.MaxValue, end = float.MaxValue;
+                    foreach (var p in lane.m_laneProps.m_props)
+                        if (p?.m_finalProp != null && RoleOf(p.m_finalProp.name, info.name) is not (Role.None or Role.Hide))
+                        {
+                            float back = From(p.m_segmentOffset, p.m_position.z);
+                            if (p.m_segmentOffset < 0f) start = Mathf.Min(start, back);
+                            else end = Mathf.Min(end, back);
+                        }
                     foreach (var p in lane.m_laneProps.m_props)
                         if (p?.m_finalProp != null)
                         {
                             if (p.m_finalProp.name.Contains("Motorway")) signs++;
-                            float was = Replace(p, RoleOf(p.m_finalProp.name, info.name));
+                            float was = Replace(p, RoleOf(p.m_finalProp.name, info.name), p.m_segmentOffset < 0f ? start : end);
                             if (was > 0f) pulled++;
                             if (was > farthest) { farthest = was; farRoad = info.name; }
                         }
                 }
                 if (swaps.Count > before) roads++;
             }
-            string far = pulled == 0 ? "" : $" · 교차로에서 먼 {pulled}곳을 {Back:0}m 자리로 당김(가장 먼 것 {farthest:0.#}m, {farRoad})";
+            string far = pulled == 0 ? "" : $" · 정지선에서 물러난 {pulled}곳을 당김(가장 먼 것 {farthest:0.#}m, {farRoad})";
             CSModernLog.Info($"{(Setting.Current.Korean ? "한국형" : "일본형")} 신호등: 도로 {roads}종의 소품 자리 {swaps.Count}곳을 바꾸거나 숨김(고속도로 기본 표지 {signs}곳)" + far);
         }
 
-        /// <summary>돌려주는 값 = 멀리 있어 당겼으면 원래 거리(m), 아니면 0.</summary>
-        static float Replace(NetLaneProps.Prop p, Role role)
+        /// <summary>first = 이쪽에서 가장 앞에 선 신호등의 거리. 돌려주는 값 = 당겼으면 원래 거리(m), 아니면 0.</summary>
+        static float Replace(NetLaneProps.Prop p, Role role, float first)
         {
             if (role == Role.None) return 0f;
             swaps.Add(new Swap { Prop = p, Was = p.m_prop, WasFinal = p.m_finalProp, Angle = p.m_angle, Offset = p.m_segmentOffset, At = p.m_position });
             p.m_prop = p.m_finalProp = role == Role.Hide ? null : role == Role.Ped ? ped : arm;
             if (role == Role.Hide) return 0f;
             if (role == Role.ArmTurned) p.m_angle += 180f;
-            return Pull(ref p.m_segmentOffset, ref p.m_position.z);
+            return p.m_repeatDistance > 0f ? 0f : Pull(ref p.m_segmentOffset, ref p.m_position.z, first); // 되풀이해 놓는 것은 당기면 길 밖으로 나감
         }
 
-        /// <summary>구간 끝에서 너무 물러난 자리를 Back 으로. offset = −1(시작) ~ 1(끝), z = 거기서 더 간 거리(m).</summary>
-        static float Pull(ref float offset, ref float z)
+        /// <summary>구간 끝에서 물러난 거리(m, 교차로 쪽으로 나갔으면 음수). offset = −1(시작) ~ 1(끝), z = 거기서 더 간 거리. 구간 가운데의 것은 교차로 신호등이 아니라 아주 큰 값.</summary>
+        static float From(float offset, float z)
         {
             const float Usual = 60f; // 끝에 딱 맞추지 않은 자리는 구간 길이에 따라 달라져 흔한 길이로 봄
-            if (Mathf.Abs(offset) < 0.5f) return 0f; // 구간 가운데의 것은 교차로 신호등이 아님
-            float end = Mathf.Sign(offset), was = (1f - Mathf.Abs(offset)) * 0.5f * Usual - z * end;
-            if (was <= Back) return 0f;
+            return Mathf.Abs(offset) < 0.5f ? float.MaxValue : (1f - Mathf.Abs(offset)) * 0.5f * Usual - z * Mathf.Sign(offset);
+        }
+
+        /// <summary>맨 앞의 것(first)을 정지선 옆으로 당기고, 나머지는 겹치지 않게 그만큼씩만(Back 까지) 따라감. 교차로 쪽으로 나간 것은 둠.</summary>
+        static float Pull(ref float offset, ref float z, float first)
+        {
+            float was = From(offset, z), to = Mathf.Min(was - Mathf.Max(0f, first), Back);
+            if (was == float.MaxValue || was <= to) return 0f;
+            float end = Mathf.Sign(offset);
             offset = end;
-            z = -Back * end;
+            z = -to * end;
             return was;
         }
 
@@ -316,14 +331,15 @@ namespace RoadManager
             if (RoleOf("Traffic Light Pedestrian", "Basic Road") != Role.ArmTurned || RoleOf("Traffic Light Pedestrian", "Oneway Road") != Role.Ped || RoleOf("Traffic Light Pedestrian European", "Large OneWay") != Role.Ped) return "보행등 자리";
             if (RoleOf("809633246.JPTLsubNormalL_Data", "Basic Road") != Role.Arm || RoleOf("Street Light", "Basic Road") != Role.None) return "다른 소품";
             if (RoleOf("Motorway Sign", "Highway") != Role.Hide || RoleOf("Narrow Motorway Overroad Signs", "Highway") != Role.Hide) return "고속도로 기본 표지";
-            // 끝 · 시작 쪽 모두 당기고, 가까운 것과 교차로 쪽으로 나간 것과 가운데 것은 둠
-            float Pulled(float offset, float z)
+            // 끝 · 시작 쪽 모두 맨 앞의 것이 정지선 옆에 오고, 교차로 쪽으로 나간 것과 가운데 것은 둠
+            float Pulled(float offset, float z, float first)
             {
-                Pull(ref offset, ref z);
+                Pull(ref offset, ref z, first);
                 return offset * 1000f + z;
             }
-            if (Pulled(1f, -10f) != 996f || Pulled(-1f, 10f) != -996f || Pulled(0.7f, 0f) != 996f) return "먼 신호등 당기기";
-            if (Pulled(1f, -1.5f) != 998.5f || Pulled(-1f, 4f) != -996f || Pulled(1f, 2f) != 1002f || Pulled(0f, -20f) != -20f) return "가까운 신호등은 그대로";
+            if (Pulled(1f, -10f, 10f) != 1000f || Pulled(-1f, 1.5f, 1.5f) != -1000f || Pulled(0.7f, 0f, From(0.7f, 0f)) != 1000f) return "신호등을 정지선 옆으로";
+            if (Pulled(1f, -3f, 1f) != 998f || Pulled(-1f, 12f, 1f) != -996f || Pulled(1f, -6f, -1f) != 996f) return "같은 쪽의 뒤 신호등";
+            if (Pulled(1f, 2f, -2f) != 1002f || Pulled(1f, -3f, -1f) != 997f || Pulled(0f, -20f, 1f) != -20f) return "그대로 둘 신호등";
             foreach (string cc in new[] { "jp", "kr" })
             {
                 var parts = Parse(File.ReadAllBytes(Path.Combine(models, cc + ".bin")));

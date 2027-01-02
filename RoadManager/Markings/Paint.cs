@@ -36,8 +36,8 @@ namespace RoadManager.Markings
 
         /// <summary>아스팔트 위 띄움(m, Z-fighting 방지) · 횡단보도 줄 너비 · 줄 간격 · 정지선 두께(m).</summary>
         const float Lift = 0.035f, StripeW = 0.45f, StripeGap = 0.45f, StopThick = 0.45f;
-        /// <summary>횡단보도 깊이(일본 · 한국) · 정지선 간격(횡단보도 뒤, 일본 · 한국) · 끝선 띄움.</summary>
-        const float DepthJp = 3.2f, DepthKr = 3.6f, StopGapJp = 1.0f, StopGapKr = 1.5f, EdgeInset = 0.25f;
+        /// <summary>횡단보도 깊이(일본 · 한국) · 횡단보도와 정지선 사이. 정지선은 구간 끝에 두고 횡단보도를 그만큼 교차로 쪽으로 냄(게임의 차선이 구간 끝에서 시작해, 더 물리면 차선이 정지선을 넘어 나옴).</summary>
+        const float DepthJp = 3.2f, DepthKr = 3.6f, StopGap = 1f;
         /// <summary>보도 연석 안쪽 여유 · 정지선 양 끝 여유 · 중앙분리대 분리 기준(m).</summary>
         const float CurbMargin = 0.35f, StopMargin = 0.15f, MedianSplit = 2.5f, StopSplit = 0.8f;
 
@@ -178,18 +178,35 @@ namespace RoadManager.Markings
             return res;
         }
 
-        /// <summary>횡단보도의 끝선 기준 위치 [front, back] (음수 = 노드 쪽, 양수 = 세그먼트 안쪽). 좁은 교차로에서는 중심과 겹치지 않게 안쪽으로 밀음.</summary>
-        internal static void CrosswalkSpan(float edgeDist, float depth, out float front, out float back)
+        /// <summary>횡단보도의 끝선 기준 위치 [front, back] (음수 = 노드 쪽, 양수 = 세그먼트 안쪽). 좁은 교차로에서는 중심이나 가로지르는 길의 차도(cross = 그 반 폭)와 겹치지 않게 안쪽으로 밀음.</summary>
+        internal static void CrosswalkSpan(float edgeDist, float depth, float cross, out float front, out float back)
         {
-            back = -EdgeInset;
+            back = -StopGap;
             front = back - depth;
-            float limit = Mathf.Max(0.5f, edgeDist - 1.5f);
+            float limit = Mathf.Max(0.5f, edgeDist - Mathf.Max(1.5f, cross));
             if (-front > limit)
             {
                 float shift = -front - limit;
                 front += shift;
                 back += shift;
             }
+        }
+
+        /// <summary>이 진입로(out1)를 따라 잰, 가로지르는 길(out2)의 차도 반 폭. 거의 나란한 길은 가로지르지 않음.</summary>
+        internal static float Crossing(Vector3 out1, Vector3 out2, float half)
+        {
+            float sin = Mathf.Abs(out1.x * out2.z - out1.z * out2.x);
+            return sin < 0.35f ? 0f : half / Mathf.Max(0.7f, sin);
+        }
+
+        static bool Paved(NetInfo.Lane l) => SignTool.Car(l) || l.m_laneType == NetInfo.LaneType.Parking || (l.m_vehicleType & VehicleInfo.VehicleType.Bicycle) != 0;
+
+        /// <summary>교차로에서 구간 안쪽으로 가는 방향(평면).</summary>
+        static Vector3 Away(ref NetSegment seg, ushort node)
+        {
+            var d = seg.m_startNode == node ? seg.m_startDirection : seg.m_endDirection;
+            d.y = 0f;
+            return d.normalized;
         }
 
         // ---------------- 메시 빌드
@@ -250,7 +267,6 @@ namespace RoadManager.Markings
             var rawStop = new List<Band>();
 
             float depth = m.Japan ? DepthJp : DepthKr;
-            float stopGap = m.Japan ? StopGapJp : StopGapKr;
             float nodeBaseY = origin.y + nd.m_heightOffset * (1f / 64f);
 
             for (int k = 0; k < 8; k++)
@@ -324,7 +340,19 @@ namespace RoadManager.Markings
                     return p - origin;
                 }
 
-                CrosswalkSpan(edgeDist, depth, out float crossFront, out float crossBack);
+                float cross = 0f;
+                for (int o = 0; o < 8; o++)
+                {
+                    ushort other = o == k ? (ushort)0 : nd.GetSegment(o);
+                    if (other == 0) continue;
+                    ref var side = ref net.m_segments.m_buffer[other];
+                    if (side.Info?.m_lanes == null || side.Info.m_netAI is not RoadBaseAI) continue;
+                    float half = 0f;
+                    foreach (var l in side.Info.m_lanes)
+                        if (Paved(l)) half = Mathf.Max(half, Mathf.Abs(l.m_position) + l.m_width * 0.5f);
+                    cross = Mathf.Max(cross, Crossing(Away(ref seg, m.Node), Away(ref side, m.Node), half));
+                }
+                CrosswalkSpan(edgeDist, depth, cross, out float crossFront, out float crossBack);
 
                 // 1) 횡단보도
                 if (m.Crosswalk)
@@ -332,7 +360,7 @@ namespace RoadManager.Markings
                     rawRoad.Clear();
                     foreach (var l in info.m_lanes)
                     {
-                        if (!SignTool.Car(l) && l.m_laneType != NetInfo.LaneType.Parking && (l.m_vehicleType & VehicleInfo.VehicleType.Bicycle) == 0) continue;
+                        if (!Paved(l)) continue;
                         rawRoad.Add(new Band(l.m_position - l.m_width * 0.5f, l.m_position + l.m_width * 0.5f));
                     }
                     foreach (var b in MergeBands(rawRoad, MedianSplit))
@@ -355,9 +383,9 @@ namespace RoadManager.Markings
                         if (!SignTool.Car(l) || (l.m_finalDirection & need) == 0) continue;
                         rawStop.Add(new Band(l.m_position - l.m_width * 0.5f, l.m_position + l.m_width * 0.5f));
                     }
-                    float stopNear = m.Crosswalk ? Mathf.Max(0.4f, crossBack + stopGap) : 0.8f;
+                    float stopNear = m.Crosswalk ? Mathf.Max(0f, crossBack + StopGap) : 0f;
                     float stopFar = stopNear + StopThick;
-                    if (stopFar < segLen - 0.5f)
+                    if (stopFar < segLen * 0.5f) // 반대편 교차로의 횡단보도에 닿지 않게
                     {
                         foreach (var b in MergeBands(rawStop, StopSplit))
                         {

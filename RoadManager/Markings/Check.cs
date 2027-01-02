@@ -20,10 +20,14 @@ namespace RoadManager.Markings
             if (Paint.Stripes(0f, 0.2f).Count != 0) return "좁은 구간 줄무늬";
 
             // 좁은 교차로 클램프: 중심 1.5m 안으로 침범하지 않음
-            Paint.CrosswalkSpan(12f, 3.2f, out float f1, out float b1);
-            if (Mathf.Abs(b1 - (-0.25f)) > 0.001f || Mathf.Abs(f1 - (-3.45f)) > 0.001f) return "일반 교차로 위치";
-            Paint.CrosswalkSpan(3f, 3.2f, out float f2, out float b2);
+            Paint.CrosswalkSpan(12f, 3.2f, 4.5f, out float f1, out float b1);
+            if (Mathf.Abs(b1 - (-1f)) > 0.001f || Mathf.Abs(f1 - (-4.2f)) > 0.001f) return "일반 교차로 위치";
+            Paint.CrosswalkSpan(3f, 3.2f, 0f, out float f2, out float b2);
             if (-f2 > 1.501f || Mathf.Abs((b2 - f2) - 3.2f) > 0.001f) return "좁은 교차로 클램프";
+            // 넓은 길과 만나는 좁은 교차로: 그 길의 차도까지 나가지 않고, 나란한 길은 셈하지 않음
+            Paint.CrosswalkSpan(10f, 3.6f, Paint.Crossing(Vector3.forward, Vector3.right, 6.4f), out float f3, out float b3);
+            if (Mathf.Abs(f3 - (-3.6f)) > 0.001f || Mathf.Abs(b3) > 0.001f) return "가로지르는 길의 차도 " + f3;
+            if (Paint.Crossing(Vector3.forward, Vector3.back, 6.4f) != 0f) return "나란한 길";
 
             // 사각형 법선이 항상 위(+Y)를 보고 감기 방향이 맞음
             var v = new List<Vector3>();
